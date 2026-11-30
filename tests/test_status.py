@@ -72,7 +72,7 @@ def test_registrations_and_packaged_skill():
         def register_skill(self, name, path, **kw): self.skills[name] = path
     ctx = Context()
     PLUGIN.register(ctx)
-    assert set(ctx.tools) == {"implement_task", "apply_patch", "task_status", "inspect_hardware", "task_preflight", "revise_proposal", "compare_models"}
+    assert set(ctx.tools) == {"implement_task", "apply_patch", "task_status", "inspect_hardware", "task_preflight", "revise_proposal", "compare_models", "record_router_outcome"}
     assert set(ctx.commands) == {"patchsmith"}
     assert ctx.commands["patchsmith"]("status").startswith("Patchsmith:")
     assert set(ctx.skills) == {"delegate", "hardware"}
@@ -117,6 +117,8 @@ def test_bad_job_and_handler_input():
 
 def test_background_handler_runs_loop_and_records_once(repo, tmp_path, monkeypatch):
     import threading
+    from patchsmith_plugin.loop import implement_local
+    monkeypatch.setattr(PLUGIN, "implement", implement_local)
     monkeypatch.setattr(patches, "ARTIFACT_ROOT", tmp_path / "proposals")
     with scripted(EDIT, FINISH) as (url, _):
         monkeypatch.setenv("PS_ENDPOINT", url)

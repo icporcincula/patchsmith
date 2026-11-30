@@ -8,7 +8,7 @@ class Client:
 
 
 def test_verification_distinguishes_unconfigured_and_passed(repo, tmp_path, monkeypatch):
-    def finish(session, client, task, turns, budget, log, result):
+    def finish(session, client, task, turns, budget, log, result, runtime=None):
         session.write_file("app.py", "value = 2\n")
         return "done", None, "Edited."
 

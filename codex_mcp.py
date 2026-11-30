@@ -25,13 +25,14 @@ async def list_tools():
     return [Tool(
         name="implement_task",
         description=(
-            "Run a local model on one coding task in an isolated checkout. "
+            "Route one coding task; frontier_required means the host must continue it without re-delegating. Local runs use isolation. "
             "Returns a proposed diff, verification status and saved patch path for review."
         ),
         inputSchema={
             "type": "object",
             "properties": {
                 "task": {"type": "string", "minLength": 1},
+                "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."},
                 "workdir": {"type": "string", "description": "Absolute path to the project checkout."},
             },
             "required": ["task", "workdir"],
@@ -60,7 +61,8 @@ async def list_tools():
         name="queue_task",
         description="Queue one proposal-only coding task and return a job ID for polling.",
         inputSchema={"type": "object", "properties": {
-            "task": {"type": "string", "minLength": 1}, "workdir": {"type": "string"}},
+            "task": {"type": "string", "minLength": 1},
+                "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."}, "workdir": {"type": "string"}},
             "required": ["task", "workdir"], "additionalProperties": False},
     ), Tool(
         name="task_status",
@@ -71,14 +73,26 @@ async def list_tools():
         name="compare_models",
         description="Compare two local models on the same task using separate isolated proposals.",
         inputSchema={"type": "object", "properties": {
-            "task": {"type": "string", "minLength": 1}, "workdir": {"type": "string"},
+            "task": {"type": "string", "minLength": 1},
+                "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."}, "workdir": {"type": "string"},
             "models": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
             "required": ["task", "workdir", "models"], "additionalProperties": False},
+    ), Tool(
+        name="record_router_outcome",
+        description="Record the host frontier outcome for a shadow task ID; never executes a model.",
+        inputSchema={"type": "object", "properties": {
+            "task_id": {"type": "string"}, "passed": {"type": "boolean"},
+            "turns": {"type": "integer", "minimum": 0},
+            "seconds": {"type": "number", "minimum": 0}},
+            "required": ["task_id", "passed", "turns", "seconds"], "additionalProperties": False},
     )]
 
 
 @server.call_tool()
 async def call_tool(name, arguments):
+    if name == "record_router_outcome":
+        from patchsmith_codex.router import record_outcome
+        return record_outcome(**arguments)
     if name == "task_status":
         import json
         from patchsmith_codex.jobs import task_status
@@ -115,6 +129,7 @@ async def call_tool(name, arguments):
 
     return await asyncio.to_thread(implement, {
         "task": arguments["task"],
+        "category": arguments.get("category", "unknown"),
         "workdir": arguments["workdir"],
         "mode": "propose",
     })
@@ -123,6 +138,10 @@ async def call_tool(name, arguments):
 async def main():
     # A Codex cache may name the package directory 'local' or use a version number.
     root = Path(__file__).resolve().parent
+    # Hosts that template env values (Claude Code "${VAR:-}") pass unset settings as "".
+    # Treat those as unset so the built-in defaults apply.
+    for key in [k for k, v in os.environ.items() if k.startswith("PS_") and v == ""]:
+        del os.environ[key]
     os.environ.setdefault("PS_DATA_DIR", str(Path.home() / ".patchsmith"))
     spec = importlib.util.spec_from_file_location(
         "patchsmith_codex", root / "__init__.py", submodule_search_locations=[str(root)],

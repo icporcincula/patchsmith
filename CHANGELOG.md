@@ -2,6 +2,19 @@
 
 ## Current
 
+E39 routing is implemented locally, defaulting to frontier-only subscription-host handoff. See [ROUTER.md](docs/ROUTER.md).
+
+## 2026-11-14 — E39 router
+
+- Fixed JSON categories, prompt-size and provisional health gates.
+- Route-only escalation, isolated partial-diff handoffs and temperature 0.
+- Shadow decision/outcome logging and report with frozen 10% bar.
+- Ten multi-file fixtures, reference gate and direct-local harness selection.
+- Code only; model measurements are in the public porsync-research evidence packages (E39, E44, E45, E58, E59).
+
+## Prior current state
+
+
 Pull requests to `main` are checked on Windows and Linux and merged manually by the maintainer. Coding tasks produce isolated proposals by default.
 
 The Codex desktop beta exposes proposal generation, revision, comparison,

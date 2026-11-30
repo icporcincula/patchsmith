@@ -1,0 +1,37 @@
+{
+  "name": "patchsmith",
+  "version": "0.3.0",
+  "description": "Delegate a bounded coding task to a local model and review the proposed patch.",
+  "author": {
+    "name": "icporcincula"
+  },
+  "license": "MIT",
+  "keywords": [
+    "local-llm",
+    "delegation",
+    "patch-review",
+    "mcp"
+  ],
+  "skills": "./skills",
+  "mcpServers": {
+    "patchsmith": {
+      "command": "python",
+      "args": [
+        "-B",
+        "${CLAUDE_PLUGIN_ROOT}/codex_mcp.py"
+      ],
+      "env": {
+        "PS_ENDPOINT": "${PS_ENDPOINT:-http://127.0.0.1:11434/v1}",
+        "PS_MODEL": "${PS_MODEL:-}",
+        "PS_TEST_COMMAND": "${PS_TEST_COMMAND:-}",
+        "PS_MAX_TURNS": "${PS_MAX_TURNS:-}",
+        "PS_CTX_BUDGET": "${PS_CTX_BUDGET:-}",
+        "PS_ENV_PASSTHROUGH": "${PS_ENV_PASSTHROUGH:-}",
+        "PS_ROUTER_MODE": "${PS_ROUTER_MODE:-frontier-only}",
+        "PS_ROUTER_HTTP400_MINUTES": "${PS_ROUTER_HTTP400_MINUTES:-}",
+        "PS_ROUTER_CLEAN_MINUTES": "${PS_ROUTER_CLEAN_MINUTES:-}",
+        "PS_ROUTER_RAM_FLOOR_BYTES": "${PS_ROUTER_RAM_FLOOR_BYTES:-}"
+      }
+    }
+  }
+}

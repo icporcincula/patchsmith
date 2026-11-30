@@ -12,11 +12,14 @@ from threading import Thread
 import pytest
 
 from patchsmith_plugin import _handle_implement_task
+import patchsmith_plugin
+from patchsmith_plugin.loop import implement_local
 
 FINISH = ("finish", {"status": "done", "note": "Implemented."})
 STATUS = ("git_status", {})
 EDIT = ("edit_file", {"path": "app.py", "old": "1", "new": "2"})
 TEST = ("run_tests", {})
+STATUS_ALT = ("git_diff", {})
 
 
 @contextmanager
@@ -66,12 +69,15 @@ def invoke(root, endpoint, *, mode="apply", **options):
         os.environ.pop("PS_TEST_COMMAND", None)
     else:
         os.environ["PS_TEST_COMMAND"] = command
+    original_implement = patchsmith_plugin.implement
+    patchsmith_plugin.implement = implement_local
     try:
         args = {"task": "Make the value 2.", "workdir": str(root), **options}
         if mode is not None:
             args["mode"] = mode
         return json.loads(_handle_implement_task(args))
     finally:
+        patchsmith_plugin.implement = original_implement
         for k, v in saved.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -116,6 +122,26 @@ def test_context_cap(repo):
     with scripted() as (url, requests):
         result = invoke(repo, url, context_budget_tokens=10)
     assert result["reason"] == "context_budget" and not requests
+
+
+def test_live_context_budget_mode(repo, monkeypatch):
+    """The budget caps the live prompt by default; PS_BUDGET_MODE=cumulative caps total spend across turns."""
+    steps = (STATUS, EDIT, FINISH)
+    with scripted(*steps) as (url, _):
+        total = invoke(repo, url, context_budget_tokens=60000)["tokens_est"]
+    (repo / "app.py").write_bytes(b"value = 1\n")
+    budget = total // 2  # below cumulative spend, above any single live prompt
+    monkeypatch.setenv("PS_BUDGET_MODE", "cumulative")
+    with scripted(*steps) as (url, _):
+        cumulative = invoke(repo, url, context_budget_tokens=budget)
+    assert cumulative["reason"] == "context_budget"
+    (repo / "app.py").write_bytes(b"value = 1\n")
+    monkeypatch.delenv("PS_BUDGET_MODE")
+    with scripted(*steps) as (url, _):
+        live = invoke(repo, url, context_budget_tokens=budget)
+    assert live["status"] == "done" and live["tokens_est"] > budget
+    with scripted() as (url, requests):
+        assert invoke(repo, url, context_budget_tokens=10)["reason"] == "context_budget" and not requests
 
 
 def test_repeat_guard(repo):
@@ -174,3 +200,29 @@ def test_branch_change_blocks(repo):
         result = invoke(repo, url, test_command=command)
     assert result["reason"] == "git_state_changed"
     assert (repo / "app.py").read_bytes() == b"value = 1\n"
+
+
+def test_model_driven_context_collapse_end_to_end(repo, monkeypatch):
+    """E59: the model collapses turn 1 itself; the next request carries the summary, not the original."""
+    monkeypatch.setenv("PS_HARNESS", "v5")
+    monkeypatch.setenv("PS_CTX_MODE", "model")
+    collapse = ("collapse_events", {"start": 1, "end": 1, "summary": "SUMMARY-MARK"})
+    with scripted(STATUS, STATUS_ALT, collapse, EDIT, FINISH) as (url, requests):
+        result = invoke(repo, url)
+    assert result["status"] == "done"
+    names = {t["function"]["name"] for t in requests[0]["tools"]}
+    assert {"collapse_events", "retrieve_event"} <= names
+    assert "Context management" in requests[0]["messages"][0]["content"]
+    after = json.dumps(requests[3]["messages"])
+    assert "SUMMARY-MARK" in after and "[summary of turns 1..1]" in after
+    assert "[context " in json.dumps(requests[1]["messages"])
+
+
+def test_model_mode_requires_v5(repo, monkeypatch):
+    monkeypatch.setenv("PS_HARNESS", "v6")
+    monkeypatch.setenv("PS_CTX_MODE", "model")
+    with scripted(FINISH) as (url, requests):
+        result = invoke(repo, url)
+    assert not requests, "the model must not be called under an invalid configuration"
+    assert result["status"] != "done"
+    assert "PS_CTX_MODE=model" in json.dumps(result)

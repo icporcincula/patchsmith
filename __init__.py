@@ -16,7 +16,7 @@ from .comparison import compare_tool
 SCHEMA = {
     "name": "implement_task",
     "description": (
-        "Implement one precise coding task using a bounded local model and return its diff. "
+        "Route a coding task. On frontier_required, continue in the subscription host without re-delegating. "
         "Tests run only the owner-configured PS_TEST_COMMAND; the endpoint comes only from PS_ENDPOINT."
     ),
     "parameters": {
@@ -24,6 +24,7 @@ SCHEMA = {
         "properties": {
             "task": {"type": "string", "description": "Precise coding task."},
             "workdir": {"type": "string", "description": "Existing working directory."},
+            "category": {"type": "string", "description": "E39 measured category; unknown routes to frontier."},
             "max_turns": {"type": "integer", "minimum": 1, "maximum": 60, "default": 25},
             "context_budget_tokens": {"type": "integer", "minimum": 1, "default": 24000},
             "model": {"type": "string", "description": "Local model identifier."},
@@ -117,7 +118,29 @@ COMPARISON_SCHEMA = {
 }
 
 
+
+ROUTER_OUTCOME_SCHEMA = {
+    "name": "record_router_outcome",
+    "description": "Record a frontier host result for a shadow routing task ID.",
+    "parameters": {"type": "object", "properties": {
+        "task_id": {"type": "string"}, "passed": {"type": "boolean"},
+        "turns": {"type": "integer", "minimum": 0},
+        "seconds": {"type": "number", "minimum": 0}},
+        "required": ["task_id", "passed", "turns", "seconds"], "additionalProperties": False},
+}
+
+
+def _handle_router_outcome(args, **kwargs):
+    from .router import record_outcome
+    try:
+        return json.dumps(record_outcome(**args))
+    except (TypeError, ValueError, OSError) as exc:
+        return json.dumps({"status": "error", "reason": "invalid_input", "note": str(exc)})
+
+
 def register(ctx) -> None:
+    ctx.register_tool(name="record_router_outcome", toolset="patchsmith",
+                      schema=ROUTER_OUTCOME_SCHEMA, handler=_handle_router_outcome)
     ctx.register_tool(
         name="implement_task", toolset="patchsmith", schema=SCHEMA,
         handler=_handle_implement_task,

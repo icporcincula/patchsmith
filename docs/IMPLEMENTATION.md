@@ -98,3 +98,8 @@ The candidate is reverted. Reproduction and comparison are in eval/phase5-candid
 
 
 Final retained-runtime gate: 99 passed, 1 skipped in 44.05s. Clean-copy Hermes validate --install-deps and doctor --ci passed with four tools, safe security scan and matching declarations. An immutable local reinstall verified runtime bytes against source. All 80 runs and numeric measurements match the untouched originals after the disclosed identifier/path/timestamp omissions. The active loop is byte-identical to the pre-experiment source; candidate-only module and tests were removed. No publication occurred.
+
+
+## 2026-11-14 — E39 routing
+
+See [ROUTER.md](ROUTER.md) for the implemented host contract, mode defaults, health assumptions, runtime checks, shadow report and fixture validation. Frontier execution belongs to the subscription host; no hosted API transport was added.

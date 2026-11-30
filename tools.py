@@ -327,7 +327,7 @@ class Session:
             try:
                 result = subprocess.run(self.argv, cwd=self.root, env=child_env(), stdout=output,
                                         stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-                                        timeout=300, shell=False, check=False)
+                                        timeout=min(300, self.router_runtime.remaining() or 300) if getattr(self, "router_runtime", None) else 300, shell=False, check=False)
             except subprocess.TimeoutExpired:
                 return "Test command timed out after 300 seconds."
             size = output.tell()

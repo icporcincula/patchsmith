@@ -1,10 +1,13 @@
 # patchsmith
 
-A local coding plugin for Hermes and a Codex desktop beta. Your main agent hands a **single, well-specified coding task** to a **local model** (served through a local OpenAI-compatible endpoint; only Ollama has been measured). The local model edits the code under hard budgets and the tool returns the diff.
+A local coding plugin for Hermes, a Codex desktop beta and Claude Code. Your main agent hands a **single, well-specified coding task** to a **local model** (served through a local OpenAI-compatible endpoint; only Ollama has been measured). The local model edits the code under hard budgets and the tool returns the diff.
 
 Why: the expensive model keeps its context and tokens for planning and review. The mechanical edit-run-fix loop runs on your own machine, with zero API spend and no code leaving it.
 
 ## Install
+
+**E39 local development:** `PS_ROUTER_MODE=frontier-only` is now the default, returning a subscription-host handoff. Shadow and route are opt-in. Read [the router contract](docs/ROUTER.md) before enabling local routing. Offline validation only; no new model benchmark.
+
 
 ### Codex desktop beta
 
@@ -36,6 +39,18 @@ For a slow task, use `queue_task(task, workdir)` and poll `task_status(job_id)` 
 Run `task_preflight(workdir)` to check the project, trusted test command and local endpoint before delegation. A reachable endpoint does not prove the selected model is loaded or suitable.
 Use `revise_proposal(patch_path, task, feedback)` to make a new proposal after review. Provide the full task again; the original checkout must still match the saved proposal. The previous patch is context only, and the new diff needs its own review.
 Use `compare_models(task, workdir, models=["model-a", "model-b"])` to run the same task sequentially through two local models. It returns both proposal results, including verification, timing and token estimates. No patch is selected or applied automatically.
+
+### Claude Code
+
+Same MCP server and tools as Codex (`implement_task`, `queue_task`, `task_status`, `task_preflight`, `revise_proposal`, `compare_models`, `recent_runs`, `inspect_hardware`), plus the `patchsmith:delegate` and `patchsmith:hardware` skills. Install the server dependency, then add this checkout as a marketplace:
+
+```sh
+python -m pip install -r requirements-codex.txt
+claude plugin marketplace add .
+claude plugin install patchsmith@patchsmith-local
+```
+
+Set `PS_ENDPOINT`, `PS_MODEL` and `PS_TEST_COMMAND` in the environment you launch `claude` from; unset or empty values fall back to the defaults (Ollama on `127.0.0.1:11434`, `qwen3.5:9b`). Proposals are saved under `~/.patchsmith/proposals/`; Claude Code applies an approved patch itself after checking the saved hash.
 
 ### Hermes
 

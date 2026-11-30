@@ -21,13 +21,17 @@ def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_
                 "PS_ENDPOINT": endpoint,
                 "PS_TEST_COMMAND": test_command("-B", "-c", "import app; assert app.value == 2"),
                 "PS_DATA_DIR": str(data),
+                "PS_ROUTER_MODE": "route", "PS_ROUTER_HTTP400_MINUTES": "0",
+                "PS_ROUTER_CLEAN_MINUTES": "0", "PS_ROUTER_RAM_FLOOR_BYTES": "0",
+                # Claude Code templates unset settings as empty strings.
+                "PS_MODEL": "", "PS_MAX_TURNS": "", "PS_CTX_BUDGET": "", "PS_ENV_PASSTHROUGH": "",
             },
         )
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
-                assert [tool.name for tool in (await session.list_tools()).tools] == ["implement_task", "recent_runs", "inspect_hardware", "task_preflight", "revise_proposal", "queue_task", "task_status", "compare_models"]
-                arguments = {"task": "Make the value 2.", "workdir": str(repo)}
+                assert [tool.name for tool in (await session.list_tools()).tools] == ["implement_task", "recent_runs", "inspect_hardware", "task_preflight", "revise_proposal", "queue_task", "task_status", "compare_models", "record_router_outcome"]
+                arguments = {"task": "Make the value 2.", "workdir": str(repo), "category": "bug1"}
                 refused = await session.call_tool("implement_task", {**arguments, "mode": "apply"})
                 assert refused.isError
                 result = await session.call_tool("implement_task", arguments)

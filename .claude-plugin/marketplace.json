@@ -1,0 +1,13 @@
+{
+  "name": "patchsmith-local",
+  "owner": { "name": "icporcincula" },
+  "metadata": { "description": "Patchsmith: local-model coding delegation for Claude Code." },
+  "plugins": [
+    {
+      "name": "patchsmith",
+      "source": "./",
+      "description": "Delegate a bounded coding task to a local model and review the proposed patch.",
+      "category": "productivity"
+    }
+  ]
+}

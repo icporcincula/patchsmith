@@ -2,12 +2,14 @@
 
 from collections import Counter
 import json
+import subprocess
 import os
 from pathlib import Path
 import tempfile
 from time import monotonic
 from threading import Lock
 
+from .ctxmgmt import CTX_BRIEF, CTX_FIELDS, CTX_SCHEMAS, ContextManager
 from .guards import check_workdir
 from .llm import LocalModel
 from .profiles import load as load_profile
@@ -55,6 +57,22 @@ def usage_count(usage, field):
     return value if type(value) is int and value > 0 else 0
 
 
+READ_ONLY = {"read_file", "grep", "glob", "git_status", "git_diff"}
+EDIT_ONLY_SCHEMAS = [s for s in TOOL_SCHEMAS if s["function"]["name"] not in READ_ONLY]
+V6_READ_LIMIT = 5  # v6: consecutive read-only calls before read tools are withdrawn
+V6_COMPLETION_CAP = 4096  # v6: gpt-oss tool calls were cut off mid-JSON at the 2048 cap
+READS = "__consecutive_reads__"
+WARNED = "__warned__"
+
+
+def _digest(session, values):
+    """v3 harness: content fingerprint of the target file (None-safe)."""
+    try:
+        return (session.root / values["path"]).read_bytes()
+    except Exception:
+        return b""
+
+
 def dispatch(session, call, calls):
     name = call["function"]["name"]
     try:
@@ -72,13 +90,40 @@ def dispatch(session, call, calls):
                 raise ValueError(f"{key} must be {kind.rstrip('?')}.")
         signature = name, json.dumps(values, sort_keys=True)
         calls[signature] += 1
-        if calls[signature] >= 3:
+        harness = os.environ.get("PS_HARNESS")
+        v3 = harness in ("v3", "v4", "v5", "v6")
+        v2 = harness in ("v2", "v3", "v4", "v5", "v6")
+        if calls[signature] >= (6 if v2 else 3):
+            if harness in ("v5", "v6") and not calls[WARNED]:
+                calls[WARNED] = 1  # v5: one last-chance redirect before blocking
+                calls[signature] = 0
+                return ("STOP: you keep repeating the same call. Do something different now: "
+                        "make an edit_file/write_file change to the implementation file, or call finish."), False
             return "Repeated tool call without progress.", True
+        reading = name in READ_ONLY
+        if v3 and reading:
+            calls[READS] += 1
+            if calls[READS] >= 18:
+                return "Too many consecutive read-only calls without an edit.", True
         before = session.written.copy()
+        digest = _digest(session, values) if v3 and name in ("edit_file", "write_file") else None
         output = getattr(session, name)(**values)
+        if digest is not None and _digest(session, values) == digest:
+            return ("ERROR: that call left the file unchanged (no-op). Your change is not applied; "
+                    "re-read the relevant lines and make a different edit, or run_tests."), False
+        if v2 and calls[signature] >= 3:
+            output += (f"\n[Note: this exact call has now run {calls[signature]} times with no file change. "
+                       "The result is the same. Edit a file, try a different call, or call finish.]")
+        if v3 and reading and calls[READS] in (8, 12, 16):
+            output += (f"\n[Note: {calls[READS]} read-only calls in a row with no edit. You have enough context. "
+                       "Make your best edit to the implementation file now, then run_tests. "
+                       "Do not read more files.]")
         if name == "run_tests":
             session.last_test = output
-        if session.written != before:
+            calls[READS] = 0
+        if v3 and digest is not None:
+            calls.clear()  # content really changed
+        elif session.written != before:
             calls.clear()
         return output, False
     except Jail as exc:
@@ -87,27 +132,186 @@ def dispatch(session, call, calls):
         return f"ERROR: {exc}", False
 
 
-def run_loop(session, client, task, turns, budget, log, result):
+def _file_listing(root, limit=80):
+    """v2 harness: show the repo layout so the model does not guess paths."""
+    try:
+        out = subprocess.run(["git", "ls-files"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout.split()
+    except Exception:
+        return ""
+    if not out:
+        return ""
+    shown = out[:limit]
+    more = f"\n... and {len(out) - limit} more files" if len(out) > limit else ""
+    return "\n\nRepository files (paths are relative to the repo root):\n" + "\n".join(shown) + more
+
+
+def _preload(session, cap=24000):
+    """v4 harness (inferred from Aider): put source + test files and the first
+    failing test output in the prompt so the model starts editing, not exploring."""
+    try:
+        files = subprocess.run(["git", "ls-files"], cwd=session.root, stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, timeout=20).stdout.split()
+    except Exception:
+        return ""
+    srcs = [f for f in files if f.endswith(".py")]
+    srcs.sort(key=lambda f: (Path(f).name.startswith("test_") or "/tests/" in f"/{f}", f))
+    parts, used = [], 0
+    for f in srcs:
+        try:
+            text = (session.root / f).read_text(encoding="utf-8")
+        except Exception:
+            continue
+        if used + len(text) > cap:
+            continue
+        used += len(text)
+        numbered = "\n".join(f"{i + 1}\t{line}" for i, line in enumerate(text.splitlines()))
+        parts.append(f"=== {f} ===\n{numbered}")
+    out = ("\n\nFull contents of the repository's Python files (already read for you; "
+           "do not re-read them):\n" + "\n\n".join(parts))
+    try:
+        first = session.run_tests()
+        session.green = False
+        out += "\n\nInitial test run (before any edit):\n" + first
+    except Exception:
+        pass
+    return out
+
+
+def _preload_v5(session, cap=14000, window=45):
+    """v5: budgeted preload. Run tests first, rank files by relevance to the failure
+    (traceback paths); small files whole, big ones as windows around referenced lines."""
+    import re
+    try:
+        first = session.run_tests()
+        session.green = False
+    except Exception:
+        first = ""
+    try:
+        files = subprocess.run(["git", "ls-files"], cwd=session.root, stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, timeout=20).stdout.split()
+    except Exception:
+        return ""
+    files = [f for f in files if f.endswith(".py")]
+    hits = {}
+    for m in re.finditer(r"([\w./\\-]+\.py):(\d+)", first):
+        name = m.group(1).replace("\\", "/")
+        for f in files:
+            if f == name or name.endswith("/" + f) or f.endswith("/" + name):
+                hits.setdefault(f, []).append(int(m.group(2)))
+
+    def rank(f):
+        t = Path(f).name.startswith("test_") or "/tests/" in f"/{f}"
+        return (0 if f in hits and not t else 1 if f in hits else 2, t, f)
+
+    parts, used = [], 0
+    for f in sorted(files, key=rank):
+        try:
+            lines = (session.root / f).read_text(encoding="utf-8").splitlines()
+        except Exception:
+            continue
+        keep, note = range(len(lines)), ""
+        if sum(len(x) + 6 for x in lines) > cap // 3:
+            if f not in hits:
+                continue
+            keep = sorted({i for n in hits[f] for i in range(max(0, n - window), min(len(lines), n + window))})
+            note = " (excerpt around failure lines; use read_file for more)"
+        body = "\n".join(f"{i + 1}\t{lines[i]}" for i in keep)
+        if used + len(body) > cap:
+            continue
+        used += len(body)
+        parts.append(f"=== {f}{note} ===\n{body}")
+    return ("\n\nRelevant repository files (already read; do not re-read them):\n" + "\n\n".join(parts)
+            + "\n\nInitial test run (before any edit):\n" + first[-3000:])
+
+
+def _sys_pad():
+    """E60: optional fixed system-prompt padding (owner configuration, PS_SYS_PAD=path) to occupy context."""
+    path = os.environ.get("PS_SYS_PAD")
+    return "\n\n" + Path(path).read_text(encoding="utf-8") if path else ""
+
+
+def _compact(messages, budget, prompt):
+    """v5: past 60% of the context budget, stub old bulky tool outputs."""
+    if prompt < 0.6 * budget:
+        return
+    for m in messages[2:-6]:
+        if m.get("role") == "tool" and len(m["content"]) > 500 and not m["content"].startswith("[elided"):
+            m["content"] = "[elided older tool output to save context]"
+
+
+def _ctx_call(ctx, call, turn):
+    name = call["function"]["name"]
+    try:
+        values = json.loads(call["function"]["arguments"] or "{}")
+        fields = CTX_FIELDS[name]
+        if not isinstance(values, dict) or values.keys() - fields.keys():
+            raise ValueError("Expected an object with only declared arguments.")
+        for key, kind in fields.items():
+            if type(values.get(key)) is not (int if kind == "integer" else str):
+                raise ValueError(f"{key} must be {kind}.")
+    except ValueError as exc:  # includes JSONDecodeError
+        return f"ERROR: {exc}"
+    return ctx.call(name, values, turn)
+
+
+def run_loop(session, client, task, turns, budget, log, result, runtime=None):
+    harness = os.environ.get("PS_HARNESS")
+    if harness in ("v2", "v3", "v4", "v5", "v6"):
+        task += _file_listing(session.root)
+    if harness == "v4":
+        task += _preload(session) + "\n\nMake the fix with edit_file, then call run_tests."
+    if harness in ("v5", "v6"):
+        task += _preload_v5(session) + "\n\nMake the fix with edit_file, then call run_tests."
+    ctx_mode = os.environ.get("PS_CTX_MODE", "harness")  # E59: harness (v5 elision) | model | none
+    if ctx_mode not in ("harness", "model", "none"):
+        raise ValueError("PS_CTX_MODE must be harness, model or none.")
+    if ctx_mode == "model" and harness != "v5":
+        raise ValueError("PS_CTX_MODE=model is only supported with PS_HARNESS=v5.")
     messages = [
-        {"role": "system", "content": BRIEF.read_text(encoding="utf-8")},
+        {"role": "system", "content": BRIEF.read_text(encoding="utf-8") + (CTX_BRIEF if ctx_mode == "model" else "") + _sys_pad()},
         {"role": "user", "content": task},
     ]
+    ctx = ContextManager(messages) if ctx_mode == "model" else None
     calls = Counter()
     adjustment = 0
     idle = 0
     green_turn = None
     emit(log, {"event": "start", "model": client.model, "endpoint": client.url,
                "max_turns": turns, "context_budget": budget})
+    tools, cap, restricted = (TOOL_SCHEMAS + CTX_SCHEMAS if ctx else TOOL_SCHEMAS), int(os.environ.get("PS_COMPLETION_CAP", "2048")), False  # Inkling pilot deviation: always-on reasoning needs a larger cap
+    if harness == "v6":
+        cap = V6_COMPLETION_CAP
     for turn in range(1, turns + 1):
-        prompt = estimate([messages, TOOL_SCHEMAS])
-        remaining = budget - result["tokens_est"] - prompt - adjustment
+        if runtime:
+            client.request_timeout = runtime.remaining()
+            session.router_runtime = runtime
+        if harness == "v6":
+            if calls[READS] >= V6_READ_LIMIT:
+                tools = EDIT_ONLY_SCHEMAS
+                if not restricted:
+                    restricted = True
+                    messages.append({"role": "user", "content": (
+                        f"{calls[READS]} read-only calls in a row without an edit. Read-only tools are disabled "
+                        "until you edit a file or run the tests. Last test output:\n"
+                        + getattr(session, "last_test", "(tests have not been run)")[:800]
+                        + "\nEdit the implementation file to fix the failing check, or call finish with status blocked.")})
+            else:
+                tools, restricted = TOOL_SCHEMAS, False
+        prompt = estimate([messages, tools])
+        if harness in ("v5", "v6") and ctx_mode == "harness":
+            _compact(messages, budget, prompt)
+            prompt = estimate([messages, tools])
+        live = os.environ.get("PS_BUDGET_MODE", "context") != "cumulative"  # default: budget caps live context; "cumulative" caps total spend
+        remaining = budget - (0 if live else result["tokens_est"]) - prompt - adjustment
         if remaining <= 0:
             if session.green:
                 return "done", "auto_finish", "Tests passed after the final edit."
             return "blocked", "context_budget", "The next request would exceed the context budget."
         result["turns"] += 1
         emit(log, {"event": "turn", "turn": turn, "context_est": prompt + adjustment})
-        message, usage = client.complete(messages, TOOL_SCHEMAS, min(2048, remaining))
+        message, usage = client.complete(messages, tools, min(cap, remaining))
+        if runtime:
+            runtime.remaining()
         observed = usage_count(usage, "prompt_tokens")
         if observed:
             adjustment = max(adjustment, observed - prompt)
@@ -115,16 +319,31 @@ def run_loop(session, client, task, turns, budget, log, result):
         used = (observed or prompt + adjustment) + completion
         result["tokens_est"] += used
         emit(log, message)
-        if result["tokens_est"] > budget:
+        if not live and result["tokens_est"] > budget:
             return "blocked", "context_budget", "The model response exhausted the context budget."
         messages.append(message)
         tool_calls = message.get("tool_calls", [])
         idle = 0 if tool_calls else idle + 1
+        group = [message]
         for call in tool_calls:
-            output, repeated = dispatch(session, call, calls)
+            if runtime:
+                runtime.remaining()
+            name = call["function"]["name"]
+            if ctx and name in CTX_FIELDS:
+                output, repeated = _ctx_call(ctx, call, turn), False
+                emit(log, {"event": "ctx", "tool": name, "turn": turn, "result": output[:200], **ctx.stats})
+            else:
+                output, repeated = dispatch(session, call, calls)
+            if runtime:
+                runtime.remaining()
+                if call["function"]["name"] == "run_tests":
+                    runtime.test_result(output)
             reply = {"role": "tool", "tool_call_id": call["id"], "content": clip(output)}
+            if ctx:
+                reply["content"] = f"[turn {turn}] " + reply["content"]
             emit(log, reply)
             messages.append(reply)
+            group.append(reply)
             if session.finished:
                 status, note = session.finished
                 return status, "model_blocked" if status == "blocked" else None, note
@@ -132,6 +351,9 @@ def run_loop(session, client, task, turns, budget, log, result):
                 if session.green:
                     return "done", "auto_finish", "Tests passed after the final edit."
                 return "blocked", "loop_detected", "The model repeated the same tool call three times."
+        if ctx and tool_calls:
+            ctx.record(turn, group)
+            group[-1]["content"] += "\n" + ctx.status(estimate([messages, tools]) + adjustment, budget)
         if session.green:
             if green_turn is None:
                 green_turn = turn
@@ -180,7 +402,7 @@ def handback(history):
             "suggested_next": advice}
 
 
-def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None):
+def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None, runtime=None):
     in_place = log_dir is None
     log_dir = log_dir or session.root / TRANSCRIPTS
     if linked(log_dir):
@@ -203,12 +425,21 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                 head = session.head()
                 result["base_head"] = head[1].strip() or None
                 status, reason, note = run_loop(session, active_client, retry_task,
-                                               turns - result["turns"], budget, log, result)
+                                               turns - result["turns"], budget, log, result, runtime)
                 if status == "done" and session.argv and not session.green:
+                    if runtime:
+                        runtime.remaining()
+                        session.router_runtime = runtime
                     session.last_test = session.run_tests()
+                    if runtime:
+                        runtime.remaining()
                     if not session.green:
                         status, reason, note = "blocked", "tests_failed", "Configured tests did not pass after an edit."
             except Exception as exc:
+                from .router import Escalate
+                escalation = (str(exc) if isinstance(exc, Escalate) else runtime.error(exc)) if runtime else None
+                if escalation:
+                    result["escalation_reason"] = escalation
                 status, reason, note = "error", "execution_error", str(exc)
             try:
                 if before is not None:
@@ -230,6 +461,13 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
             emit(log, {"event": "attempt", **row})
             retry = (status == "blocked" and reason not in {"test_files_modified", "git_state_changed"}
                      and attempt < attempts and result["turns"] < turns and result["tokens_est"] < budget)
+            if runtime and status != "done":
+                _, partial = session.patch(limit=None)
+                if partial:
+                    partial_path = log_dir / (Path(log.name).stem + ".partial.diff")
+                    partial_path.write_text(partial, encoding="utf-8")
+                    result["partial_diff_path"] = str(partial_path)
+                    result["partial_diff"] = clip(partial)
             if status != "done" and (retry or not keep):
                 failures = session.rollback()
                 if failures:
@@ -265,7 +503,7 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
     return result
 
 
-def _implement(args):
+def _implement(args, runtime=None):
     task, workdir = args.get("task"), args.get("workdir")
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task must be a nonempty string.")
@@ -305,16 +543,16 @@ def _implement(args):
     try:
         if mode == "propose":
             from .patches import propose
-            return propose(root, client, task, turns, budget, command, keep, execute, attempts=attempts, fallback=fallback)
-        return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback)
+            return propose(root, client, task, turns, budget, command, keep, execute, attempts=attempts, fallback=fallback, runtime=runtime)
+        return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback, runtime=runtime)
     finally:
         with ACTIVE_LOCK:
             ACTIVE.remove(root)
 
 
-def implement(args):
+def implement_local(args, runtime=None):
     started = monotonic()
-    result = _implement(args)
+    result = _implement(args, runtime=runtime)
     from .ledger import record
     seconds = monotonic() - started
     result["seconds"] = seconds
@@ -322,3 +560,8 @@ def implement(args):
     if warning:
         result["ledger_warning"] = warning
     return result
+
+
+def implement(args):
+    from .router import implement as routed
+    return routed(args, implement_local)
