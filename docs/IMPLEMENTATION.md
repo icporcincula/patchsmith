@@ -6,6 +6,24 @@ Patchsmith is published at `icporcincula/patchsmith`. Proposal mode is the defau
 
 Phases 0 through 4 and the additional hardware/community-benchmark phase are complete. Phase 4 adds a Hermes delegation skill, recent-run status, and a local token ledger. Phase 5 is complete; its measured candidate was reverted after a fixture success regression.
 
+## Codex desktop beta
+
+The repo marketplace installs the same Python engine behind a local stdio MCP
+server. Coding tools require an absolute checkout path and fix the mode to
+`propose`. The server also exposes run summaries, hardware inspection, task
+preflight, proposal revision, a process-local FIFO queue and two-model
+comparison. The Codex entry point defaults `PS_DATA_DIR` to
+`~/.patchsmith` before loading the engine. Hermes retains its per-profile
+storage default. The endpoint comes from the process environment. The trusted
+test command and model can be set by an owner-managed project profile outside
+the checkout, with environment variables taking precedence. Coding results
+include an explicit verification outcome. Revision and comparison create new
+isolated proposals; neither selects or applies a patch.
+
+The stdio regression test starts the packaged entry point and a scripted
+loopback model. It checks that the server rejects an apply-mode override and
+returns a tested patch while preserving the source file.
+
 ## Additional phase: hardware compatibility and community benchmarks
 
 Implemented after Phase 4 at the user's request: inspect_hardware, the patchsmith:hardware skill, an evidence-linked tested registry and eval/benchmark.py for contributor bundles. No downloads or uploads are performed.
@@ -80,3 +98,8 @@ The candidate is reverted. Reproduction and comparison are in eval/phase5-candid
 
 
 Final retained-runtime gate: 99 passed, 1 skipped in 44.05s. Clean-copy Hermes validate --install-deps and doctor --ci passed with four tools, safe security scan and matching declarations. An immutable local reinstall verified runtime bytes against source. All 80 runs and numeric measurements match the untouched originals after the disclosed identifier/path/timestamp omissions. The active loop is byte-identical to the pre-experiment source; candidate-only module and tests were removed. No publication occurred.
+
+
+## 2026-11-14 — E39 routing
+
+See [ROUTER.md](ROUTER.md) for the implemented host contract, mode defaults, health assumptions, runtime checks, shadow report and fixture validation. Frontier execution belongs to the subscription host; no hosted API transport was added.

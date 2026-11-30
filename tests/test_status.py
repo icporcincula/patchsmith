@@ -72,7 +72,7 @@ def test_registrations_and_packaged_skill():
         def register_skill(self, name, path, **kw): self.skills[name] = path
     ctx = Context()
     PLUGIN.register(ctx)
-    assert set(ctx.tools) == {"implement_task", "apply_patch", "task_status", "inspect_hardware"}
+    assert set(ctx.tools) == {"implement_task", "apply_patch", "task_status", "inspect_hardware", "task_preflight", "revise_proposal", "compare_models", "record_router_outcome"}
     assert set(ctx.commands) == {"patchsmith"}
     assert ctx.commands["patchsmith"]("status").startswith("Patchsmith:")
     assert set(ctx.skills) == {"delegate", "hardware"}
@@ -92,7 +92,9 @@ def test_background_nonblocking_busy_completion_and_repeat_poll():
     result = jobs.start({"background": True}, handler)
     try:
         assert result["status"] == "running" and entered.wait(1)
-        assert jobs.start({}, handler)["reason"] == "job_busy"
+        queued = jobs.start({}, handler)
+        assert queued["status"] == "queued"
+        assert json.loads(jobs.task_status({"job_id": queued["job_id"]}))["status"] == "queued"
         assert json.loads(jobs.task_status({"job_id": result["job_id"]}))["status"] == "running"
     finally:
         release.set()
@@ -100,10 +102,11 @@ def test_background_nonblocking_busy_completion_and_repeat_poll():
     # Joining the named worker establishes completion without polling sleeps.
     import threading
     for worker in threading.enumerate():
-        if worker.name == "patchsmith-" + result["job_id"]: worker.join(2)
+        if worker.name == "patchsmith-queue": worker.join(2)
     poll = json.loads(jobs.task_status({"job_id": result["job_id"]}))
     assert poll["status"] == "completed" and poll["result"]["tokens_est"] == 10
     assert json.loads(jobs.task_status({"job_id": result["job_id"]})) == poll
+    assert json.loads(jobs.task_status({"job_id": queued["job_id"]}))["status"] == "completed"
 
 
 def test_bad_job_and_handler_input():
@@ -114,6 +117,8 @@ def test_bad_job_and_handler_input():
 
 def test_background_handler_runs_loop_and_records_once(repo, tmp_path, monkeypatch):
     import threading
+    from patchsmith_plugin.loop import implement_local
+    monkeypatch.setattr(PLUGIN, "implement", implement_local)
     monkeypatch.setattr(patches, "ARTIFACT_ROOT", tmp_path / "proposals")
     with scripted(EDIT, FINISH) as (url, _):
         monkeypatch.setenv("PS_ENDPOINT", url)
@@ -123,7 +128,7 @@ def test_background_handler_runs_loop_and_records_once(repo, tmp_path, monkeypat
         }))
         assert job["status"] == "running"
         for worker in threading.enumerate():
-            if worker.name == "patchsmith-" + job["job_id"]: worker.join(5)
+            if worker.name == "patchsmith-queue": worker.join(5)
         result = json.loads(jobs.task_status({"job_id": job["job_id"]}))
     assert result["status"] == "completed"
     assert result["result"]["status"] == "done", result["result"]

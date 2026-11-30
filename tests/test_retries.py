@@ -36,6 +36,7 @@ def test_total_tokens_shared(repo, monkeypatch):
                 "function": {"name": "finish", "arguments": json.dumps(BLOCK[1])}}]}, {
                     "prompt_tokens": 2000, "completion_tokens": 100}
     monkeypatch.setattr(loop.LocalModel, "complete", complete)
+    monkeypatch.setenv("PS_BUDGET_MODE", "cumulative")  # this test covers total spend shared across attempts
     result = invoke(repo, "http://localhost:11434/v1", attempts=3, context_budget_tokens=2600)
     assert len(seen) == 1
     assert result["reason"] == "context_budget"

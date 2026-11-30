@@ -1,0 +1,10 @@
+{
+  "bug1": {"decision": "local", "median_seconds": 21},
+  "multifile": {"decision": "local", "median_seconds": 33},
+  "javascript": {"decision": "local", "median_seconds": 33},
+  "feature": {"decision": "local_with_cap", "median_seconds": 30},
+  "offbyone": {"decision": "local_with_cap", "median_seconds": 31},
+  "bug2": {"decision": "frontier", "median_seconds": 29},
+  "refactor": {"decision": "frontier", "median_seconds": 32},
+  "blocked": {"decision": "local", "must_refuse": true}
+}

@@ -1,10 +1,58 @@
 # patchsmith
 
-A Hermes plugin with `implement_task` for bounded local coding and `apply_patch` for applying a reviewed proposal. Your main agent hands a **single, well-specified coding task** to a **local model** (served through a local OpenAI-compatible endpoint; only Ollama has been measured). The local model edits the code under hard budgets and the tool returns the diff.
+A local coding plugin for Hermes, a Codex desktop beta and Claude Code. Your main agent hands a **single, well-specified coding task** to a **local model** (served through a local OpenAI-compatible endpoint; only Ollama has been measured). The local model edits the code under hard budgets and the tool returns the diff.
 
 Why: the expensive model keeps its context and tokens for planning and review. The mechanical edit-run-fix loop runs on your own machine, with zero API spend and no code leaving it.
 
 ## Install
+
+**E39 local development:** `PS_ROUTER_MODE=frontier-only` is now the default, returning a subscription-host handoff. Shadow and route are opt-in. Read [the router contract](docs/ROUTER.md) before enabling local routing. Offline validation only; no new model benchmark.
+
+
+### Codex desktop beta
+
+Clone this repository and install the server dependency into the Python 3.12+
+interpreter that Codex can find as `python`. Git must also be on PATH.
+
+```sh
+python -m pip install -r requirements-codex.txt
+codex plugin marketplace add .
+```
+
+From the repository root, run the commands above. In the desktop app's Plugins
+directory, choose the **Patchsmith** marketplace and install **Patchsmith**.
+Restart the app if the marketplace does not appear, then open a new local
+Codex chat in the target project.
+
+Start a local tool-calling model, for example Ollama with `qwen3.5:9b`.
+Set any needed `PS_*` environment variables before launching Codex.
+`PS_TEST_COMMAND` should be a trusted command suitable for the selected
+checkout. Without it, the result is unverified.
+
+Try asking Codex: “Use Patchsmith to propose a fix for this bug. Show me the
+diff for review.” Codex exposes `implement_task(task, workdir)`, where
+`workdir` is an absolute project path. The tool saves proposals under
+`~/.patchsmith/proposals/`. Codex can apply an approved patch as a separate
+action. The Hermes instructions below cover the Hermes-specific apply tool.
+Codex also exposes read-only `recent_runs` and `inspect_hardware` tools.
+For a slow task, use `queue_task(task, workdir)` and poll `task_status(job_id)` in the same Codex process. Up to ten tasks wait in a process-local FIFO queue; one runs at a time.
+Run `task_preflight(workdir)` to check the project, trusted test command and local endpoint before delegation. A reachable endpoint does not prove the selected model is loaded or suitable.
+Use `revise_proposal(patch_path, task, feedback)` to make a new proposal after review. Provide the full task again; the original checkout must still match the saved proposal. The previous patch is context only, and the new diff needs its own review.
+Use `compare_models(task, workdir, models=["model-a", "model-b"])` to run the same task sequentially through two local models. It returns both proposal results, including verification, timing and token estimates. No patch is selected or applied automatically.
+
+### Claude Code
+
+Same MCP server and tools as Codex (`implement_task`, `queue_task`, `task_status`, `task_preflight`, `revise_proposal`, `compare_models`, `recent_runs`, `inspect_hardware`), plus the `patchsmith:delegate` and `patchsmith:hardware` skills. Install the server dependency, then add this checkout as a marketplace:
+
+```sh
+python -m pip install -r requirements-codex.txt
+claude plugin marketplace add .
+claude plugin install patchsmith@patchsmith-local
+```
+
+Set `PS_ENDPOINT`, `PS_MODEL` and `PS_TEST_COMMAND` in the environment you launch `claude` from; unset or empty values fall back to the defaults (Ollama on `127.0.0.1:11434`, `qwen3.5:9b`). Proposals are saved under `~/.patchsmith/proposals/`; Claude Code applies an approved patch itself after checking the saved hash.
+
+### Hermes
 
 ```
 hermes plugins install icporcincula/patchsmith --enable
@@ -25,10 +73,13 @@ You need a local OpenAI-compatible server with a tool-calling model, for example
 
 `PS_MODEL`, `PS_MAX_TURNS` and `PS_CTX_BUDGET` can also be passed as tool arguments; `PS_ENDPOINT` and `PS_TEST_COMMAND` are owner-only. If Hermes runs in WSL and Ollama on Windows, point `PS_ENDPOINT` at the Windows host address.
 
+For per-project defaults, run `python -B profile_cli.py <absolute-project-path> --test-command "python -m pytest" --model qwen3.5:9b` from this repository. Profiles live in private Patchsmith data, outside the project checkout. An explicit `PS_TEST_COMMAND` or `PS_MODEL` overrides the profile; a per-call model overrides both. Configure only commands you trust.
+
 ## The tool
 
 `implement_task(task, workdir, max_turns?, context_budget_tokens?, model?, keep_partial?, mode?, attempts?, fallback_model?)` returns JSON:
 `status` (`done` / `blocked` / `error`), `reason`, `turns`, `tokens_est`, `files_changed`, `diff`, `note`, `transcript_path`, `patch_path`, `patch_sha256`, `base_head`, `applied`, `attempt_history`, `handback`.
+The `verification` object states `passed`, `failed`, `not_run`, or `not_configured`, with clipped test output. A `done` result without configured tests is explicitly unverified.
 
 ## Propose, review, apply
 
@@ -141,13 +192,15 @@ Per-attempt records, failure handbacks and independent test results are in `eval
 
 ## Hermes skill, status, and slow runs
 
+Hermes background tasks also use the process-local FIFO queue. Up to ten tasks can wait while one runs. Queue and handles disappear when the host exits.
+
 The plugin registers the read-only `patchsmith:delegate` skill through Hermes's skill API. Preload it with `hermes chat -s patchsmith:delegate` when starting a session. It helps the main agent choose a bounded task, name file hints and an acceptance test, prefer an isolated proposal, and use the existing `PS_MODEL` and `PS_ENDPOINT` settings. It respects existing user authorization when applying a reviewed patch.
 
 Run `/patchsmith status` inside Hermes for the last five recorded coding runs: status, turns, elapsed seconds, changed files, and saved patch path. The running total is an **estimate of local tokens**, including repeated prompt processing, with no financial claim. Old transcripts are not backfilled. Completed calls through `implement_task` are recorded once, including failed runs that reached execution; invalid inputs do not add local work. Applying a saved patch adds no model tokens and is not another coding run.
 
 Summaries are private local files under `<hermes home>/plugin-data/patchsmith/runs/`. They store run metadata and paths, without task text, file contents, endpoint, or credentials. Transcripts remain at their existing locations and can contain task text and source. A summary write failure returns `ledger_warning` without changing the coding result. Status reports invalid records it skips; totals cover readable records only. Removing summaries resets those totals.
 
-Hermes's installed executor has a default 420-second tool deadline, configurable by the host. Slow local runs can exceed it. Set `background: true` on `implement_task` to return a `job_id` immediately, then call `task_status` with that exact identifier in the **same Hermes process**. A completed response contains the full coding result. One background job runs at a time; the last 50 handles are retained in memory. Keep Hermes open until completion: restart, unload, or one-shot process exit is not a durable job runner and can interrupt work. Prefer proposal mode for these runs. Existing turn, token, endpoint, test, and rollback rules apply inside the worker. Synchronous calls remain the default.
+Hermes's installed executor has a default 420-second tool deadline, configurable by the host. Slow local runs can exceed it. Set `background: true` on `implement_task` to return a `job_id` immediately, then call `task_status` with that exact identifier in the **same Hermes process**. A completed response contains the full coding result. One background job runs at a time; up to ten more wait in the queue. The last 50 completed handles are retained in memory. Keep Hermes open until completion: restart, unload, or one-shot process exit is not a durable job runner and can interrupt work. Prefer proposal mode for these runs. Existing turn, token, endpoint, test, and rollback rules apply inside the worker. Synchronous calls remain the default.
 
 The command and skill are registered through the SDK, not unsupported manifest fields. `plugin.yaml` declares four tools; registration tests and clean-copy validation verify the command and packaged skill separately.
 

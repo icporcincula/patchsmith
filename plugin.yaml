@@ -8,6 +8,7 @@ provides_tools:
   - apply_patch
   - task_status
   - inspect_hardware
+  - record_router_outcome
 requires_env:
   - name: PS_ENDPOINT
     description: "Local OpenAI-compatible API base."
@@ -26,4 +27,17 @@ requires_env:
     required: false
   - name: PS_TEST_COMMAND
     description: "User-authorized test command."
+    required: false
+
+  - name: PS_ROUTER_MODE
+    description: "frontier-only (default), shadow, or route. Frontier returns a subscription-host handoff."
+    required: false
+  - name: PS_ROUTER_HTTP400_MINUTES
+    description: "Provisional HTTP 400 cooldown N (default 5 minutes); to measure."
+    required: false
+  - name: PS_ROUTER_CLEAN_MINUTES
+    description: "Provisional clean window M (default 2 minutes); to measure."
+    required: false
+  - name: PS_ROUTER_RAM_FLOOR_BYTES
+    description: "Provisional free RAM floor (default 2147483648 bytes); to measure."
     required: false
