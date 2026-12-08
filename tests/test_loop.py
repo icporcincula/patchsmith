@@ -226,3 +226,23 @@ def test_model_mode_requires_v5(repo, monkeypatch):
     assert not requests, "the model must not be called under an invalid configuration"
     assert result["status"] != "done"
     assert "PS_CTX_MODE=model" in json.dumps(result)
+
+
+def test_compaction_resets_read_repeat_counts():
+    """E59 defect: after elision, re-reading a stubbed file must not count toward the loop detector."""
+    from collections import Counter
+    from patchsmith_plugin import loop
+
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+    messages += [{"role": "tool", "content": "x" * 600}] * 8
+    assert loop._compact(messages, 1000, 100) is False  # below 60%: nothing stubbed
+    assert loop._compact(messages, 1000, 900) is True
+    assert loop._compact(messages, 1000, 900) is False  # already stubbed
+
+    calls = Counter()
+    read = ("read_file", '{"path": "app.py"}')
+    edit = ("edit_file", '{"path": "app.py"}')
+    calls[read], calls[edit], calls[loop.READS], calls[loop.WARNED] = 5, 2, 7, 1
+    loop._forget_read_repeats(calls)
+    assert read not in calls and calls[edit] == 2
+    assert calls[loop.READS] == 7 and calls[loop.WARNED] == 1

@@ -232,11 +232,20 @@ def _sys_pad():
 
 def _compact(messages, budget, prompt):
     """v5: past 60% of the context budget, stub old bulky tool outputs."""
+    stubbed = False
     if prompt < 0.6 * budget:
-        return
+        return stubbed
     for m in messages[2:-6]:
         if m.get("role") == "tool" and len(m["content"]) > 500 and not m["content"].startswith("[elided"):
             m["content"] = "[elided older tool output to save context]"
+            stubbed = True
+    return stubbed
+
+
+def _forget_read_repeats(calls):
+    """After old output is stubbed, a re-read is needed, not a loop: drop repeat counts for read-only calls."""
+    for key in [k for k in calls if isinstance(k, tuple) and k[0] in READ_ONLY]:
+        del calls[key]
 
 
 def _ctx_call(ctx, call, turn):
@@ -299,7 +308,8 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
                 tools, restricted = TOOL_SCHEMAS, False
         prompt = estimate([messages, tools])
         if harness in ("v5", "v6") and ctx_mode == "harness":
-            _compact(messages, budget, prompt)
+            if _compact(messages, budget, prompt):
+                _forget_read_repeats(calls)
             prompt = estimate([messages, tools])
         live = os.environ.get("PS_BUDGET_MODE", "context") != "cumulative"  # default: budget caps live context; "cumulative" caps total spend
         remaining = budget - (0 if live else result["tokens_est"]) - prompt - adjustment
