@@ -38,6 +38,13 @@ collect_ignore = ["fixtures"]
 
 
 @pytest.fixture(autouse=True)
+def clean_git_environment(monkeypatch):
+    """Run under a pre-commit hook without inheriting its repository."""
+    for name in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def private_ledger(tmp_path, monkeypatch):
     from patchsmith_plugin import ledger
     monkeypatch.setattr(ledger, "directory", lambda: tmp_path / "local-runs")
