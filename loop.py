@@ -301,7 +301,8 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
     idle = 0
     green_turn = None
     emit(log, {"event": "start", "model": client.model, "endpoint": client.url,
-               "max_turns": turns, "context_budget": budget, "harness": harness or "base"})
+               "max_turns": turns, "context_budget": budget, "harness": harness or "base",
+               "initial_context_est": estimate([messages])})  # E76: preload size
     tools, cap, restricted = (TOOL_SCHEMAS + CTX_SCHEMAS if ctx else TOOL_SCHEMAS), int(os.environ.get("PS_COMPLETION_CAP", "2048")), False  # Inkling pilot deviation: always-on reasoning needs a larger cap
     if harness == "v6":
         cap = V6_COMPLETION_CAP
@@ -328,6 +329,7 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         if harness in ("v5", "v6") and ctx_mode == "harness":
             if _compact(messages, budget, prompt):
                 _forget_read_repeats(calls)
+                emit(log, {"event": "compact", "turn": turn, "prompt_before": prompt})  # E76: count compaction events
             prompt = estimate([messages, tools])
         live = os.environ.get("PS_BUDGET_MODE", "context") != "cumulative"  # default: budget caps live context; "cumulative" caps total spend
         remaining = budget - (0 if live else result["tokens_est"]) - prompt - adjustment
