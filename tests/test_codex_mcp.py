@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 import sys
@@ -7,6 +8,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from test_loop import EDIT, FINISH, scripted, test_command
+
+
+def test_codex_plugin_forwards_owner_storage_setting():
+    manifest = Path(__file__).resolve().parents[1] / ".mcp.json"
+    config = json.loads(manifest.read_text(encoding="utf-8"))["mcpServers"]["patchsmith"]
+    assert "PS_DATA_DIR" in config["env_vars"]
 
 
 def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_path):

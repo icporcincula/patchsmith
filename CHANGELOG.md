@@ -6,6 +6,7 @@ Unreleased. Host handoff remains the default. See [the execution modes](docs/ROU
 
 ## 2026-12-14 - Local proposal workflow
 
+- Forward the owner's `PS_DATA_DIR` through the Codex plugin so separate profiles can keep proposals and history apart.
 - Set `PS_ROUTER_MODE=local` to run a task without a routing category. Preflight checks the server's model list.
 - Comparisons count saved patches and preserve each outcome. Local results include the test command and exit code.
 - Use `cancel_task` for background jobs. Running jobs stop at a checkpoint.

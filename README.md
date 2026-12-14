@@ -71,6 +71,7 @@ You need a local OpenAI-compatible server with a tool-calling model, for example
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `PS_DATA_DIR` | `~/.patchsmith` in Codex | Optional private directory for proposals and run history. Set it outside the checkout before launching Codex. |
 | `PS_ROUTER_MODE` | `frontier-only` | Choose one of `frontier-only`, `local`, `shadow` or `route` before startup |
 | `PS_ENDPOINT` | `http://127.0.0.1:11434/v1` | Local API base (must be a local address) |
 | `PS_MODEL` | `qwen3.5:9b` | Model identifier |
