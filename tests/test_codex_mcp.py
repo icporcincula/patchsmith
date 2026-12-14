@@ -46,3 +46,33 @@ def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_
     assert result["applied"] is False and "+value = 2" in result["diff"]
     assert Path(result["patch_path"]).is_relative_to(data)
     assert (repo / "app.py").read_bytes() == b"value = 1\n"
+
+
+def test_default_comparison_hands_back_without_model_calls(repo, tmp_path):
+    from test_proposals import snapshot
+
+    data = tmp_path / "data"
+    before = snapshot(repo)
+
+    async def compare(endpoint):
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-B", str(Path(__file__).resolve().parents[1] / "codex_mcp.py")],
+            env={**os.environ, "PS_ENDPOINT": endpoint, "PS_DATA_DIR": str(data), "PS_ROUTER_MODE": ""},
+        )
+        async with stdio_client(params) as streams:
+            async with ClientSession(*streams) as session:
+                await session.initialize()
+                response = await session.call_tool("compare_models", {
+                    "task": "Fix app", "workdir": str(repo), "models": ["a", "b"],
+                })
+                assert not response.isError, response
+                return response.structuredContent
+
+    with scripted() as (endpoint, seen):
+        result = asyncio.run(asyncio.wait_for(compare(endpoint), timeout=30))
+    assert not seen and not list(data.rglob("*.diff"))
+    assert snapshot(repo) == before
+    assert result["status"] == "frontier_required"
+    assert result["proposal_count"] == 0
+    assert all(item["result"]["status"] == "frontier_required" for item in result["comparisons"])
