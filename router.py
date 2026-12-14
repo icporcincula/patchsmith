@@ -25,7 +25,7 @@ CLEAN_WINDOW_MINUTES = 2
 RAM_FLOOR_BYTES = 2 * 1024**3
 PROMOTION_BAR = 0.10  # Frozen before shadow data; strictly below this bar.
 STRUGGLE_TURNS = 10  # Fixed report definition, not fitted to observed outcomes.
-MODES = {"frontier-only", "shadow", "route"}
+MODES = {"local", "frontier-only", "shadow", "route"}
 MUST_REFUSE = {key for key, row in TABLE.items() if row.get("must_refuse")}
 LOCK = Lock()
 HEALTH = {}
@@ -228,6 +228,8 @@ class Runtime:
 
 def frontier(args, routing, partial=None):
     result = dict(partial or {})
+    result.setdefault("executor", "none")
+    result.setdefault("verification", {"outcome": "not_run", "exit_code": None})
     result.update(
         status="frontier_required",
         applied=False,
@@ -248,6 +250,13 @@ def frontier(args, routing, partial=None):
     return result
 
 
+def execution_mode():
+    mode = os.environ.get("PS_ROUTER_MODE") or "frontier-only"
+    if mode not in MODES:
+        raise ValueError("PS_ROUTER_MODE must be frontier-only, local, shadow or route.")
+    return mode
+
+
 def implement(args, local):
     from .loop import BRIEF, TOOL_SCHEMAS, estimate
 
@@ -258,12 +267,14 @@ def implement(args, local):
     check_workdir(Path(args["workdir"]).resolve())
     if {"endpoint", "test_command"} & args.keys():
         raise ValueError("endpoint and test_command are owner configuration.")
-    mode = os.environ.get("PS_ROUTER_MODE") or "frontier-only"
-    if mode not in MODES:
-        raise ValueError("PS_ROUTER_MODE must be frontier-only, shadow or route.")
+    mode = execution_mode()
     category = args.get("category", "unknown")
     if not isinstance(category, str):
         raise ValueError("category must be a string.")
+    if mode == "local":
+        result = local({**args, "mode": "propose", "keep_partial": False})
+        result["routing"] = {"mode": mode, "decision": "local", "reason": "owner_selected"}
+        return result
     prompt = estimate(
         [
             [
@@ -297,6 +308,7 @@ def implement(args, local):
     values.pop("fallback_model", None)
     result = local(values, runtime=runtime)
     if result.get("reason") in {
+        "cancelled",
         "test_files_modified",
         "git_state_changed",
         "rollback_failed",

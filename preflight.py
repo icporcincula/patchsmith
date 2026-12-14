@@ -5,11 +5,12 @@ import os
 from pathlib import Path
 import shlex
 import shutil
-import socket
-from urllib.parse import urlsplit
+from http.client import HTTPException
 
 from .guards import check_workdir
-from .llm import local_url
+from .llm import local_url, model_listed
+from .router import execution_mode
+from .loop import positive
 from .profiles import load as load_profile
 
 
@@ -22,20 +23,37 @@ def inspect(workdir):
     command = os.environ.get("PS_TEST_COMMAND", profile.get("test_command", ""))
     endpoint = os.environ.get("PS_ENDPOINT") or "http://127.0.0.1:11434/v1"
     local_url(endpoint)
-    parsed = urlsplit(endpoint)
+    mode = execution_mode()
+    model = os.environ.get("PS_MODEL", profile.get("model", "qwen3.5:9b"))
     checks = {"checkout": True, "test_configured": bool(command.strip()), "test_executable_found": False,
-              "endpoint_reachable": False}
+              "endpoint_reachable": None}
     if command.strip():
         argv = shlex.split(command, posix=os.name != "nt")
         executable = argv[0].strip('"') if argv else ""
         checks["test_executable_found"] = bool(shutil.which(executable))
-    try:
-        with socket.create_connection((parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)), timeout=2):
+    checks["model_listed"] = None
+    if mode in {"frontier-only", "shadow"}:
+        note = "Tasks return to the host. Set PS_ROUTER_MODE=local before launch for local proposals."
+    else:
+        try:
+            checks["model_listed"] = model_listed(endpoint, model)
             checks["endpoint_reachable"] = True
-    except OSError:
-        pass
+        except (OSError, ValueError, HTTPException):
+            checks["endpoint_reachable"] = False
+            note = "Check PS_ENDPOINT and the local server's /v1/models response."
+        else:
+            if not checks["model_listed"]:
+                note = "Load the selected model or set PS_MODEL to an exact ID from /v1/models."
+            elif not checks["test_executable_found"]:
+                note = "Set PS_TEST_COMMAND to a trusted command available on PATH."
+            else:
+                note = "Model listed. Generation and tests have not run."
+                if mode == "route":
+                    note += " Routing gates may still return the task to the host."
     return {"status": "ready" if all(checks.values()) else "needs_setup", "workdir": str(root),
-            "model": os.environ.get("PS_MODEL", profile.get("model", "qwen3.5:9b")),
+            "mode": mode, "model": model, "endpoint": endpoint, "note": note,
+            "max_turns": positive(os.environ.get("PS_MAX_TURNS", 25), "max_turns", 60),
+            "context_budget_tokens": positive(os.environ.get("PS_CTX_BUDGET", 24000), "context_budget_tokens"),
             "checks": checks, "test_command": command or None}
 
 

@@ -15,7 +15,7 @@ Example task: "Fix normalize_name in names.py. test_names.py::test_spaces curren
 
 In Hermes, use background=true for a potentially slow run and poll task_status with the exact job_id in the same Hermes process. Keep Hermes open and wait for the completed result. Completed handles are retained for the last 50 jobs in that process. In Codex and Claude Code, pass the task, absolute workdir, and a measured category when known and wait for the synchronous result (Claude Code names the tools `mcp__plugin_patchsmith_patchsmith__implement_task` and so on).
 
-Read status, diff, and handback in the result. For a successful proposal, show the actual diff and saved patch path. Obtain approval of the concrete diff before applying it. In Hermes, use apply_patch with the exact returned path. In Codex and Claude Code (which have no apply tool), verify the saved patch hash, confirm the checkout still matches the proposed base when one is reported, and check the patch against the current checkout before applying. After application, run the authorized tests in the source checkout and report their result.
+Read status, diff, and handback in the result. For a successful proposal, show the actual diff and saved patch path. Obtain approval of the concrete diff before applying it. In Hermes, supply the original patch_path and patch_sha256 to apply_patch after reviewing the entire saved patch. In Codex and Claude Code (which have no apply tool), verify the saved patch hash, confirm the checkout still matches the proposed base when one is reported, and check the patch against the current checkout before applying. After application, run the authorized tests in the source checkout and report their result.
 
 On blocked or error, use the factual handback to narrow the next task or continue in the main agent. Do not repeat an unchanged failed request indefinitely. A done result without a configured test command is unverified.
 
@@ -24,9 +24,9 @@ The user can run /patchsmith status to see the last five recorded runs and the e
 
 ## E39 routing contract
 
-The owner sets `PS_ROUTER_MODE`: `frontier-only` (default), `shadow`, or `route`.
+The owner sets `PS_ROUTER_MODE`: `frontier-only` (default), `local`, `shadow`, or `route`. Local always proposes a patch without requiring a category.
 Use category `bug1`, `multifile`, `javascript`, `feature`, `offbyone`, `bug2`, or
-`refactor` only when it accurately describes the task. Unknown tasks stay frontier.
+`refactor` only when it accurately describes the task. In route mode unknown tasks stay frontier.
 `blocked` is reserved for explicit must-refuse evaluation tasks, never ordinary work.
 On `status="frontier_required"`, continue the returned task in the subscription host
 (Sonnet is the intended default). Do not send it back to implement_task: escalation

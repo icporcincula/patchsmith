@@ -11,6 +11,7 @@ from threading import Lock
 
 from .ctxmgmt import CTX_BRIEF, CTX_FIELDS, CTX_SCHEMAS, ContextManager
 from .guards import check_workdir
+from .jobs import cancelled
 from .llm import LocalModel
 from .profiles import load as load_profile
 from .tools import Jail, Session, TRANSCRIPTS, clip, linked
@@ -291,6 +292,8 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
     if harness == "v6":
         cap = V6_COMPLETION_CAP
     for turn in range(1, turns + 1):
+        if cancelled():
+            return "blocked", "cancelled", "Cancelled before the next model call."
         if runtime:
             client.request_timeout = runtime.remaining()
             session.router_runtime = runtime
@@ -336,6 +339,8 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         idle = 0 if tool_calls else idle + 1
         group = [message]
         for call in tool_calls:
+            if cancelled():
+                return "blocked", "cancelled", "Cancelled before the next tool call."
             if runtime:
                 runtime.remaining()
             name = call["function"]["name"]
@@ -430,13 +435,15 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
             start_turns, start_tokens = result["turns"], result["tokens_est"]
             active_client = fallback if fallback is not None and attempt == attempts else client
             session.last_test = ""
+            session.test_exit_code = None
+            session.test_timed_out = False
             try:
                 before = session.test_snapshot()
                 head = session.head()
                 result["base_head"] = head[1].strip() or None
                 status, reason, note = run_loop(session, active_client, retry_task,
                                                turns - result["turns"], budget, log, result, runtime)
-                if status == "done" and session.argv and not session.green:
+                if status == "done" and session.argv and not session.green and not cancelled():
                     if runtime:
                         runtime.remaining()
                         session.router_runtime = runtime
@@ -471,7 +478,12 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
             emit(log, {"event": "attempt", **row})
             retry = (status == "blocked" and reason not in {"test_files_modified", "git_state_changed"}
                      and attempt < attempts and result["turns"] < turns and result["tokens_est"] < budget)
-            if runtime and status != "done":
+            if cancelled(final=not retry):
+                status, reason, note = "blocked", "cancelled", "Cancelled. No proposal saved."
+                row.update(status=status, reason=reason, note=note)
+                result.pop("escalation_reason", None)
+                retry = False
+            if runtime and status != "done" and reason != "cancelled":
                 _, partial = session.patch(limit=None)
                 if partial:
                     partial_path = log_dir / (Path(log.name).stem + ".partial.diff")
@@ -500,10 +512,14 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
             note += f". Could not read the final patch: {exc}"
         result.update(status=status, note=clip(note), applied=in_place and bool(result["files_changed"]))
         final_test = result["attempt_history"][-1]["test_output"] if result["attempt_history"] else ""
+        exit_code = session.test_exit_code
         outcome = ("not_configured" if not session.argv else
-                   "passed" if final_test.startswith("exit 0\n") and status == "done" else
+                   "timed_out" if session.test_timed_out else
+                   "passed" if exit_code == 0 and session.green and status == "done" else
+                   "inconclusive" if exit_code == 0 else
                    "failed" if final_test else "not_run")
         result["verification"] = {"outcome": outcome, "configured": bool(session.argv),
+                                  "command": session.command or None, "exit_code": exit_code,
                                   "test_output": final_test or None}
         if reason:
             result["reason"] = reason
@@ -545,7 +561,10 @@ def _implement(args, runtime=None):
     if not isinstance(command, str):
         raise ValueError("test_command must be a string.")
     client = LocalModel(endpoint, model)
+    client.cancelled = cancelled
     fallback = LocalModel(endpoint, fallback_model) if fallback_model is not None else None
+    if fallback is not None:
+        fallback.cancelled = cancelled
     with ACTIVE_LOCK:
         if root in ACTIVE:
             raise ValueError("A task is already running in this directory.")
@@ -566,6 +585,9 @@ def implement_local(args, runtime=None):
     from .ledger import record
     seconds = monotonic() - started
     result["seconds"] = seconds
+    result["executor"] = "local"
+    if result.get("attempt_history"):
+        result["model"] = result["attempt_history"][-1]["model"]
     warning = record(result, seconds, args.get("mode", DEFAULT_MODE))
     if warning:
         result["ledger_warning"] = warning

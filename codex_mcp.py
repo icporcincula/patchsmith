@@ -70,11 +70,16 @@ async def list_tools():
         inputSchema={"type": "object", "properties": {"job_id": {"type": "string"}},
                      "required": ["job_id"], "additionalProperties": False},
     ), Tool(
+        name="cancel_task",
+        description="Cancel a queued task or request a stop after the current model or test call.",
+        inputSchema={"type": "object", "properties": {"job_id": {"type": "string"}},
+                     "required": ["job_id"], "additionalProperties": False},
+    ), Tool(
         name="compare_models",
         description="Compare two local models on the same task using separate isolated proposals.",
         inputSchema={"type": "object", "properties": {
             "task": {"type": "string", "minLength": 1},
-                "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."}, "workdir": {"type": "string"},
+            "workdir": {"type": "string"},
             "models": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
             "required": ["task", "workdir", "models"], "additionalProperties": False},
     ), Tool(
@@ -93,6 +98,10 @@ async def call_tool(name, arguments):
     if name == "record_router_outcome":
         from patchsmith_codex.router import record_outcome
         return record_outcome(**arguments)
+    if name == "cancel_task":
+        import json
+        from patchsmith_codex.jobs import cancel_task
+        return json.loads(cancel_task(arguments))
     if name == "task_status":
         import json
         from patchsmith_codex.jobs import task_status

@@ -37,6 +37,19 @@ def local_url(endpoint: str) -> str:
     return urlunsplit((url.scheme, authority, "/v1/chat/completions", "", ""))
 
 
+def model_listed(endpoint, model):
+    url = local_url(endpoint).removesuffix("/chat/completions") + "/models"
+    opener = build_opener(ProxyHandler({}), NoRedirects())
+    with opener.open(url, timeout=2) as response:
+        payload = response.read(RESPONSE_LIMIT + 1)
+    if len(payload) > RESPONSE_LIMIT:
+        raise ValueError("Model list exceeds the response limit.")
+    listing = json.loads(payload)
+    if not isinstance(listing, dict) or not isinstance(listing.get("data"), list):
+        raise ValueError("Invalid model list.")
+    return any(isinstance(row, dict) and row.get("id") == model for row in listing["data"])
+
+
 def transient(exc: Exception) -> bool:
     """A timeout, or a 400 whose body says the server ran out of memory. Other 400s are real and not retried."""
     if isinstance(exc, (TimeoutError, socket.timeout)):
@@ -74,6 +87,10 @@ def recover_harmony_finish(exc: HTTPError) -> dict | None:
 
 
 class LocalModel:
+    @staticmethod
+    def cancelled():
+        return False
+
     def __init__(self, endpoint: str, model: str):
         self.url = local_url(endpoint)
         self.model = model
@@ -87,7 +104,7 @@ class LocalModel:
                 with self.opener.open(request, timeout=min(cap, getattr(self, "request_timeout", None) or cap)) as response:
                     return response.read(RESPONSE_LIMIT + 1)
             except Exception as exc:
-                if attempt == 2 or not transient(exc):
+                if attempt == 2 or self.cancelled() or not transient(exc):
                     raise
 
     def complete(self, messages: list, tools: list, max_tokens: int) -> tuple[dict, dict]:

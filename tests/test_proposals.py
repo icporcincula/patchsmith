@@ -27,7 +27,7 @@ def propose(repo, *steps, **options):
 
 
 def apply(result):
-    return json.loads(_handle_apply_patch({"patch_path": result["patch_path"]}))
+    return json.loads(_handle_apply_patch({"patch_path": result["patch_path"], "patch_sha256": result["patch_sha256"]}))
 
 
 def test_propose_keeps_dirty_checkout_and_git_bytes_identical(repo):
@@ -119,6 +119,7 @@ def test_actual_patch_paths_are_jailed_even_with_matching_hash(repo, target):
     record = json.loads(manifest_path.read_text())
     record["sha256"] = hashlib.sha256(payload).hexdigest()
     manifest_path.write_text(json.dumps(record))
+    result["patch_sha256"] = record["sha256"]
     before = snapshot(repo)
     refused = apply(result)
     assert refused["status"] == "blocked" and not refused["applied"]

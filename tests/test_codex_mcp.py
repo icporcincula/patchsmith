@@ -30,7 +30,7 @@ def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
-                assert [tool.name for tool in (await session.list_tools()).tools] == ["implement_task", "recent_runs", "inspect_hardware", "task_preflight", "revise_proposal", "queue_task", "task_status", "compare_models", "record_router_outcome"]
+                assert [tool.name for tool in (await session.list_tools()).tools] == ["implement_task", "recent_runs", "inspect_hardware", "task_preflight", "revise_proposal", "queue_task", "task_status", "cancel_task", "compare_models", "record_router_outcome"]
                 arguments = {"task": "Make the value 2.", "workdir": str(repo), "category": "bug1"}
                 refused = await session.call_tool("implement_task", {**arguments, "mode": "apply"})
                 assert refused.isError
@@ -63,6 +63,8 @@ def test_default_comparison_hands_back_without_model_calls(repo, tmp_path):
         async with stdio_client(params) as streams:
             async with ClientSession(*streams) as session:
                 await session.initialize()
+                tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+                assert set(tools["compare_models"].inputSchema["properties"]) == {"task", "workdir", "models"}
                 response = await session.call_tool("compare_models", {
                     "task": "Fix app", "workdir": str(repo), "models": ["a", "b"],
                 })

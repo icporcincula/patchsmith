@@ -96,6 +96,9 @@ def linked(path: Path) -> bool:
 class Session:
     def __init__(self, root: Path, command: str):
         self.root = root
+        self.test_exit_code = None
+        self.test_timed_out = False
+        self.command = command
         self.argv = shlex.split(command, posix=os.name != "nt")
         if os.name == "nt" and self.argv:
             executable = self.argv[0].strip('"')
@@ -298,6 +301,9 @@ class Session:
         replace_file(file, state)
         self.written[name] = state
         self.written[name] = capture(file)
+        self.test_exit_code = None
+        self.test_timed_out = False
+        self.last_test = ""
         self.green = False
 
     def write_file(self, path: str, content: str) -> str:
@@ -321,21 +327,27 @@ class Session:
 
     def run_tests(self) -> str:
         self.green = False
+        self.test_exit_code = None
+        self.test_timed_out = False
+        self.last_test = ""
         if not self.argv:
             return "No test command configured."
+        timeout = min(300, self.router_runtime.remaining() or 300) if getattr(self, "router_runtime", None) else 300
         with tempfile.TemporaryFile() as output:
             try:
                 result = subprocess.run(self.argv, cwd=self.root, env=child_env(), stdout=output,
                                         stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-                                        timeout=min(300, self.router_runtime.remaining() or 300) if getattr(self, "router_runtime", None) else 300, shell=False, check=False)
+                                        timeout=timeout, shell=False, check=False)
             except subprocess.TimeoutExpired:
-                return "Test command timed out after 300 seconds."
+                self.test_timed_out = True
+                return f"Test command timed out after {timeout:g} seconds."
             size = output.tell()
             output.seek(0)
             body = output.read(OUT_LIMIT)
             if size > OUT_LIMIT:
                 output.seek(-OUT_LIMIT // 2, os.SEEK_END)
                 body = body[:OUT_LIMIT // 2] + b"\n...\n" + output.read()
+        self.test_exit_code = result.returncode
         self.green = result.returncode == 0 and bool(self.written)
         return clip(f"exit {result.returncode}\n" + body.decode("utf-8", "replace"))
 

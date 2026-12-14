@@ -168,6 +168,11 @@ def apply_patch(args):
     try:
         path, record, payload = load_proposal(args.get("patch_path"))
         result.update(patch_path=str(path), patch_sha256=record["sha256"], base_head=record["base_head"])
+        if args.get("patch_sha256") != record["sha256"]:
+            raise Refused("approval_mismatch", "Supply the SHA-256 from the proposal you reviewed.")
+        receipt = path.with_name("applied")
+        if receipt.exists() or linked(receipt):
+            raise Refused("already_applied", "This proposal was already used. Request a fresh proposal.")
         root = Path(record["workdir"])
         if not root.is_absolute() or root.resolve(strict=True) != root:
             raise Refused("invalid_patch", "The original workdir moved or became a link.")
@@ -204,6 +209,12 @@ def apply_patch(args):
                 raise Refused("invalid_patch", "Patch paths do not match the recorded proposal.")
             source.git("apply", "--check", "--whitespace=nowarn", input_data=payload)
             unchanged(source, record)
+            # Reserve once across processes before touching the checkout. A crash
+            # leaves a consumed proposal rather than allowing an uncertain replay.
+            try:
+                receipt.touch(exist_ok=False)
+            except FileExistsError:
+                raise Refused("already_applied", "Proposal already consumed.") from None
             source.git("apply", "--whitespace=nowarn", input_data=payload)
             result.update(status="done", applied=True, files_changed=actual,
                           diff=clip(payload.decode("utf-8"), 12000), note="Applied the reviewed proposal.")

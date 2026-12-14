@@ -12,6 +12,7 @@ accuracy, timing, or quota results.
 | Mode | Behavior |
 | --- | --- |
 | `frontier-only` (default) | No local probe or generation; return `frontier_required`. |
+| `local` | Always use an isolated local proposal. No category, benchmark gates or automatic escalation. |
 | `shadow` | Probe local readiness, log a decision, return `frontier_required`. No local generation. |
 | `route` | Apply the table and health/size gates, then either return a frontier handoff or run one isolated local attempt. |
 
