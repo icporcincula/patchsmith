@@ -4,7 +4,7 @@ import json
 
 
 def compare(args):
-    if not isinstance(args, dict) or set(args) != {"task", "workdir", "models"}:
+    if not isinstance(args, dict) or not {"task", "workdir", "models"} <= set(args) or set(args) - {"task", "workdir", "models", "files", "brief_model"}:
         raise ValueError("Provide task, workdir and two model names.")
     models = args["models"]
     if (not isinstance(models, list) or len(models) != 2
@@ -16,7 +16,8 @@ def compare(args):
     for model in models:
         try:
             result = implement({"task": args["task"], "workdir": args["workdir"],
-                                "model": model, "mode": "propose"})
+                                "model": model, "mode": "propose", "files": args.get("files"),
+                                "brief_model": args.get("brief_model")})
         except Exception as exc:
             result = {"status": "error", "reason": "execution_error", "note": str(exc), "applied": False}
         results.append({"model": model, "result": result})

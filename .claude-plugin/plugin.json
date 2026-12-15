@@ -21,6 +21,10 @@
         "${CLAUDE_PLUGIN_ROOT}/codex_mcp.py"
       ],
       "env": {
+        "PS_HARNESS": "${PS_HARNESS:-}",
+        "PS_DATA_DIR": "${PS_DATA_DIR:-}",
+        "PS_EDITOR": "${PS_EDITOR:-}",
+        "PS_AIDER_PYTHON": "${PS_AIDER_PYTHON:-}",
         "PS_ENDPOINT": "${PS_ENDPOINT:-http://127.0.0.1:11434/v1}",
         "PS_MODEL": "${PS_MODEL:-}",
         "PS_TEST_COMMAND": "${PS_TEST_COMMAND:-}",

@@ -64,6 +64,7 @@ def run(session, client, task, budget, log, result, runtime):
     if cancelled():
         return "blocked", "cancelled", "Cancelled before inference."
     result["turns"] += 1
+    session.turn = 1
     emit(log, {"event": "turn", "turn": 1, "context_est": size})
     message, usage = client.complete(messages, [], min(remaining, int(os.getenv("PS_COMPLETION_CAP", "8192"))))
     emit(log, message)

@@ -2,7 +2,13 @@
 
 ## Current
 
+The source branch now supports [optional Aider editing and proposal attribution](docs/EDITORS.md). Native editing remains the local default.
+
 [v0.4.0-alpha.1](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.1) pins the experimental source at `e28bfd5`. Host handoff remains the default. See [the execution modes](docs/ROUTER.md).
+
+## 2026-12-15 - Unreleased proposal tools
+
+Added the Aider whole-file adapter, editor preflight and a read-only `blame` view with brief identity, write turns, verification and revision lineage. Older proposals still load.
 
 ## 2026-12-15 - First experimental source release
 

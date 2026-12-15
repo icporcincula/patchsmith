@@ -301,6 +301,9 @@ class Session:
         replace_file(file, state)
         self.written[name] = state
         self.written[name] = capture(file)
+        if getattr(self, "trail", None) is not None:
+            event = self.trail.write(name, current, self.written[name], self.turn, self.writer)
+            self.log_write(event)
         self.test_exit_code = None
         self.test_timed_out = False
         self.last_test = ""

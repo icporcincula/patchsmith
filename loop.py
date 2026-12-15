@@ -324,6 +324,7 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
                 return "done", "auto_finish", "Tests passed after the final edit."
             return "blocked", "context_budget", "The next request would exceed the context budget."
         result["turns"] += 1
+        session.turn = turn
         emit(log, {"event": "turn", "turn": turn, "context_est": prompt + adjustment})
         message, usage = client.complete(messages, tools, min(cap, remaining))
         if runtime:
@@ -437,6 +438,13 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
             before = head = None
             start_turns, start_tokens = result["turns"], result["tokens_est"]
             active_client = fallback if fallback is not None and attempt == attempts else client
+            if not in_place:
+                from .attribution import Trail
+                session.trail = Trail()
+                session.turn = None
+                session.writer = active_client.model
+                session.harness = os.environ.get("PS_HARNESS") or "base"
+                session.log_write = lambda event: emit(log, {"event": "write", "attempt": attempt, **event})
             session.last_test = ""
             session.test_exit_code = None
             session.test_timed_out = False
@@ -563,6 +571,9 @@ def _implement(args, runtime=None):
         raise ValueError("endpoint and model must be nonempty strings.")
     if not isinstance(command, str):
         raise ValueError("test_command must be a string.")
+    brief_model = args.get("brief_model")
+    if brief_model is not None and (not isinstance(brief_model, str) or not brief_model.strip()):
+        raise ValueError("brief_model must be a nonempty label.")
     editor = os.environ.get("PS_EDITOR", "native")
     if editor not in {"native", "aider"}:
         raise ValueError("PS_EDITOR must be native or aider.")
@@ -580,7 +591,8 @@ def _implement(args, runtime=None):
     try:
         if mode == "propose":
             from .patches import propose
-            return propose(root, client, task, turns, budget, command, keep, execute, editor=editor, files=args.get("files"), attempts=attempts, fallback=fallback, runtime=runtime)
+            return propose(root, client, task, turns, budget, command, keep, execute, editor=editor, files=args.get("files"),
+                           brief_model=brief_model, parent=args.get("_parent"), attempts=attempts, fallback=fallback, runtime=runtime)
         return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback, runtime=runtime)
     finally:
         with ACTIVE_LOCK:

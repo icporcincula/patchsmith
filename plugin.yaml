@@ -6,6 +6,7 @@ requires_hermes: ">=0.23.0"
 provides_tools:
   - implement_task
   - apply_patch
+  - blame
   - task_status
   - cancel_task
   - task_preflight
@@ -14,6 +15,12 @@ provides_tools:
   - inspect_hardware
   - record_router_outcome
 requires_env:
+  - name: PS_EDITOR
+    description: "native (default) or aider for local proposals."
+    required: false
+  - name: PS_AIDER_PYTHON
+    description: "Absolute Python executable with aider-chat 0.86.2."
+    required: false
   - name: PS_ENDPOINT
     description: "Local OpenAI-compatible API base."
     required: false

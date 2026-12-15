@@ -72,6 +72,9 @@ def test_local_review_walkthrough(repo, tmp_path, monkeypatch):
                 assert second["patch_sha256"] != first["patch_sha256"]
                 assert second["base_head"] == first["base_head"]
                 assert snapshot(repo) == before
+                trace = await call("blame", patch_path=second["patch_path"])
+                assert trace["attribution"]["parent"]["sha256"] == first["patch_sha256"]
+                assert trace["attribution"]["hunks"][0]["turns"]
                 recent = await call("recent_runs")
                 assert len(recent["runs"]) == 2
                 assert all(row["verification"] == "passed" for row in recent["runs"])

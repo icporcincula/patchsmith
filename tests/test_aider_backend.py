@@ -27,6 +27,7 @@ def test_verified_and_guarded(repo, monkeypatch):
     before = snapshot(repo)
     result = run(repo, ["app.py"], test_command("-B", "-c", "import app; assert app.value == 2"))
     assert result["verification"]["outcome"] == "passed", result
+    assert result["attribution"]["harness"] == "aider-whole"
     assert result["turns"] == 1 and snapshot(repo) == before
     assert apply(result)["applied"] and not apply(result)["applied"]
 
