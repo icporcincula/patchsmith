@@ -32,6 +32,8 @@ async def list_tools():
             "type": "object",
             "properties": {
                 "task": {"type": "string", "minLength": 1},
+                "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                          "description": "Required for Aider. Existing editable source paths relative to workdir."},
                 "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."},
                 "workdir": {"type": "string", "description": "Absolute path to the project checkout."},
             },
@@ -62,7 +64,9 @@ async def list_tools():
         description="Queue one proposal-only coding task and return a job ID for polling.",
         inputSchema={"type": "object", "properties": {
             "task": {"type": "string", "minLength": 1},
-                "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."}, "workdir": {"type": "string"}},
+            "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                      "description": "Required for Aider. Existing editable source paths relative to workdir."},
+            "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."}, "workdir": {"type": "string"}},
             "required": ["task", "workdir"], "additionalProperties": False},
     ), Tool(
         name="task_status",
@@ -138,6 +142,7 @@ async def call_tool(name, arguments):
 
     return await asyncio.to_thread(implement, {
         "task": arguments["task"],
+        "files": arguments.get("files"),
         "category": arguments.get("category", "unknown"),
         "workdir": arguments["workdir"],
         "mode": "propose",

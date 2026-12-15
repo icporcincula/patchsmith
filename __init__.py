@@ -24,6 +24,8 @@ SCHEMA = {
         "properties": {
             "task": {"type": "string", "description": "Precise coding task."},
             "workdir": {"type": "string", "description": "Existing working directory."},
+            "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                          "description": "Required for Aider. Existing editable source paths relative to workdir."},
             "category": {"type": "string", "description": "E39 measured category; unknown routes to frontier."},
             "max_turns": {"type": "integer", "minimum": 1, "maximum": 60, "default": 25},
             "context_budget_tokens": {"type": "integer", "minimum": 1, "default": 24000},

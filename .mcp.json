@@ -11,6 +11,8 @@
       "env_vars": [
         "PS_DATA_DIR",
         "PS_HARNESS",
+        "PS_EDITOR",
+        "PS_AIDER_PYTHON",
         "PS_ENDPOINT",
         "PS_MODEL",
         "PS_TEST_COMMAND",

@@ -265,6 +265,9 @@ def _ctx_call(ctx, call, turn):
 
 
 def run_loop(session, client, task, turns, budget, log, result, runtime=None):
+    if getattr(session, "editor", "native") == "aider":
+        from .aider_backend import run
+        return run(session, client, task, budget, log, result, runtime)
     harness = os.environ.get("PS_HARNESS")
     if harness in ("v2", "v3", "v4", "v5", "v6"):
         task += _file_listing(session.root)
@@ -560,6 +563,11 @@ def _implement(args, runtime=None):
         raise ValueError("endpoint and model must be nonempty strings.")
     if not isinstance(command, str):
         raise ValueError("test_command must be a string.")
+    editor = os.environ.get("PS_EDITOR", "native")
+    if editor not in {"native", "aider"}:
+        raise ValueError("PS_EDITOR must be native or aider.")
+    if editor == "aider" and (mode != "propose" or runtime is not None):
+        raise ValueError("Aider requires local proposal mode without experimental routing.")
     client = LocalModel(endpoint, model)
     client.cancelled = cancelled
     fallback = LocalModel(endpoint, fallback_model) if fallback_model is not None else None
@@ -572,7 +580,7 @@ def _implement(args, runtime=None):
     try:
         if mode == "propose":
             from .patches import propose
-            return propose(root, client, task, turns, budget, command, keep, execute, attempts=attempts, fallback=fallback, runtime=runtime)
+            return propose(root, client, task, turns, budget, command, keep, execute, editor=editor, files=args.get("files"), attempts=attempts, fallback=fallback, runtime=runtime)
         return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback, runtime=runtime)
     finally:
         with ACTIVE_LOCK:
