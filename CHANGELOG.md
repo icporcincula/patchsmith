@@ -2,9 +2,11 @@
 
 ## Current
 
+2026-12-27 - Merged the local verification work into `main`, plus two leftovers from the E39 router branch: compaction events in run logs and an opt-in, uncalibrated router stall signal (`PS_ROUTER_STALL_SECONDS`, off by default). The router branch's held-out tasks and reference answers remain unpublished. In a [50-case repeat](https://github.com/icporcincula/porsync-research/tree/33611bf/docs/small-evals/trusted-recovery-repeat-2026-12-27), recovery added no passing returns over the gate alone, so set `PS_VERIFICATION_RECOVERY=0` with the gate. The code default is unchanged.
+
 2026-12-22 - `regression_check.py` no longer lists the folders above the check file. A temporary folder deleted during that listing made valid checks fail collection.
 
-2026-12-22 - Local descendant of alpha.3, not released. The verification gate now checks the reproducer before any model turn and can require a failure signature. Added `regression_check.py`, per-project reproducers, startup `settings.json` defaults and forwarding for `PS_STRICT_FILES` and `PS_ISSUE_SIGNATURE`. Behavior with the gate off is unchanged.
+2026-12-22 - Not released. The verification gate now checks the reproducer before any model turn and can require a failure signature. Added `regression_check.py`, per-project reproducers, startup `settings.json` defaults and forwarding for `PS_STRICT_FILES` and `PS_ISSUE_SIGNATURE`. Behavior with the gate off is unchanged.
 
 2026-12-22 - A failed `edit_file` match now says whether an earlier edit already replaced the text and shows the current lines.
 
