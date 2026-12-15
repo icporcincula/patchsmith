@@ -1,6 +1,14 @@
-# patchsmith
+# Patchsmith
 
-Patchsmith lets Codex desktop, Claude Code and Hermes request a small code change, review the complete diff and decide whether to apply it. The default hands the task back to the host without calling a model. For local work, set `PS_ROUTER_MODE=local` before launching the host. Patchsmith uses the configured endpoint and never calls a hosted fallback on its own.
+Ask Codex, Claude Code or Hermes for a small fix. A local model edits an isolated copy, runs the test command you choose and returns a diff. You can request a revision or decline the change while your working tree stays clean.
+
+[Experimental release](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.1) · [Install](#install) · [Try the parser example](docs/CODEX-DEMO.md) · [Report your experience](https://github.com/icporcincula/patchsmith/issues/4)
+
+[![19-second Codex replay. Qwen4 on Basalt fixes a parser that dropped zero, then revises the diff without touching the original checkout.](docs/codex-replay.gif)](docs/CODEX-DEMO.md)
+
+**Local execution is opt-in.** Set `PS_ROUTER_MODE=local` before starting your host. Otherwise the host keeps the task and Patchsmith makes no model call. Patchsmith never selects a hosted fallback. Only use trusted projects and test commands. Checkout isolation does not sandbox test code.
+
+**How does it compare with Aider?** Aider with test feedback passed all 30 harder attempts in our earlier experiment. Patchsmith passed 47 of 50. [Recompute the results](docs/AIDER.md) from the archived rows. That experiment used a different model from the replay.
 
 ## Install
 
@@ -21,8 +29,7 @@ directory, choose the **Patchsmith** marketplace and install **Patchsmith**.
 Restart the app if the marketplace does not appear, then open a new local
 Codex chat in the target project.
 
-Start a local tool-calling model, for example Ollama with `qwen3.5:9b`.
-For example, in PowerShell before launching Codex for a trusted Python project:
+The [recorded setup](docs/CODEX-DEMO.md) uses Qwen4 on Basalt. For an Ollama example with `qwen3.5:9b` already available, set these variables in PowerShell before launching Codex:
 
 ```powershell
 $env:PS_ROUTER_MODE = "local"
@@ -49,7 +56,7 @@ Use `compare_models(task, workdir, models=["model-a", "model-b"])` to run the sa
 
 ### Claude Code
 
-Same MCP server and tools as Codex (`implement_task`, `queue_task`, `task_status`, `task_preflight`, `revise_proposal`, `compare_models`, `recent_runs`, `inspect_hardware`), plus the `patchsmith:delegate` and `patchsmith:hardware` skills. Install the server dependency, then add this checkout as a marketplace:
+Same MCP server and tools as Codex (`implement_task`, `queue_task`, `task_status`, `cancel_task`, `task_preflight`, `revise_proposal`, `compare_models`, `recent_runs`, `inspect_hardware`), plus the `patchsmith:delegate` and `patchsmith:hardware` skills. Install the server dependency, then add this checkout as a marketplace:
 
 ```sh
 python -m pip install -r requirements-codex.txt
@@ -75,6 +82,7 @@ You need a local OpenAI-compatible server with a tool-calling model, for example
 | `PS_ROUTER_MODE` | `frontier-only` | Choose one of `frontier-only`, `local`, `shadow` or `route` before startup |
 | `PS_ENDPOINT` | `http://127.0.0.1:11434/v1` | Local API base (must be a local address) |
 | `PS_MODEL` | `qwen3.5:9b` | Model identifier |
+| `PS_HARNESS` | base | Set to `v5` for the recorded walkthrough |
 | `PS_MAX_TURNS` | `25` | Model turns per task (hard cap 60) |
 | `PS_CTX_BUDGET` | `24000` | Approximate token budget for the whole run |
 | `PS_TEST_COMMAND` | none | Owner-set test command; the model can only run it, never choose it |
