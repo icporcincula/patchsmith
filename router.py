@@ -306,7 +306,13 @@ def implement(args, local):
     # diff must never remain in the source checkout during a frontier handoff.
     values = {**args, "mode": "propose", "attempts": 1, "keep_partial": False}
     values.pop("fallback_model", None)
+    started = monotonic()
     result = local(values, runtime=runtime)
+    # Opt-in stall signal (unset = off, default behaviour unchanged). Uncalibrated:
+    # stage 2 observed no natural fault, so any threshold is the operator's choice.
+    stall = os.environ.get("PS_ROUTER_STALL_SECONDS")
+    if stall and monotonic() - started > threshold("PS_ROUTER_STALL_SECONDS", stall):
+        note_failure(endpoint, "stall")
     if result.get("reason") in {
         "cancelled",
         "test_files_modified",

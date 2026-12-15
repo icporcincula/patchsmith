@@ -239,6 +239,16 @@ def test_health_cooldown_and_process_restart(monkeypatch):
     assert router.decide("bug1", 1, router.probe(endpoint))[0] == "local"
 
 
+def test_stall_note_restarts_clean_window_without_http400(monkeypatch):
+    monkeypatch.setattr(router, "HEALTH", {})
+    clock = [1000]
+    monkeypatch.setattr(router, "time", lambda: clock[0])
+    endpoint = "http://localhost:1234/v1"
+    router.note_failure(endpoint, "stall")
+    state = router.HEALTH[endpoint]
+    assert state["clean_since"] == 1000 and "http400" not in state
+
+
 def test_protected_test_violation_never_escalates(routing, monkeypatch, repo):
     with scripted(EDIT, FINISH) as (url, _):
         monkeypatch.setenv("PS_ENDPOINT", url)
