@@ -2,7 +2,12 @@
 
 ## Current
 
-Unreleased. Host handoff remains the default. See [the execution modes](docs/ROUTER.md).
+[v0.4.0-alpha.1](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.1) pins the experimental source at `e28bfd5`. Host handoff remains the default. See [the execution modes](docs/ROUTER.md).
+
+## 2026-12-15 - First experimental source release
+
+- Forward PS_HARNESS through Codex and log it for each run. Host manifest versions remain independent.
+- Added a [Codex replay](docs/CODEX-DEMO.md), [archived comparison instructions](docs/AIDER.md) and [tester invitation](https://github.com/icporcincula/patchsmith/issues/4) after the tag.
 
 ## 2026-12-14 - Local proposal workflow
 
