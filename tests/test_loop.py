@@ -153,10 +153,18 @@ def test_live_context_budget_mode(repo, monkeypatch):
         assert invoke(repo, url, context_budget_tokens=10)["reason"] == "context_budget" and not requests
 
 
-def test_repeat_guard(repo):
+def test_repeat_guard(repo, monkeypatch):
+    monkeypatch.delenv("PS_HARNESS", raising=False)
     with scripted(STATUS, STATUS, STATUS) as (url, _):
         result = invoke(repo, url)
     assert result["reason"] == "loop_detected" and result["turns"] == 3
+
+
+def test_v5_repeat_guard_warns_once_then_stops(repo, monkeypatch):
+    monkeypatch.setenv("PS_HARNESS", "v5")
+    with scripted(*([STATUS] * 12)) as (url, _):
+        result = invoke(repo, url, max_turns=30, context_budget_tokens=30000)
+    assert result["reason"] == "loop_detected" and result["turns"] == 12
 
 
 def test_auto_finish(repo):

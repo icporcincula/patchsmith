@@ -10,6 +10,7 @@
       "tool_timeout_sec": 420,
       "env_vars": [
         "PS_DATA_DIR",
+        "PS_HARNESS",
         "PS_ENDPOINT",
         "PS_MODEL",
         "PS_TEST_COMMAND",

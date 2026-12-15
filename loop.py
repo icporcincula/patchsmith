@@ -287,7 +287,7 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
     idle = 0
     green_turn = None
     emit(log, {"event": "start", "model": client.model, "endpoint": client.url,
-               "max_turns": turns, "context_budget": budget})
+               "max_turns": turns, "context_budget": budget, "harness": harness or "base"})
     tools, cap, restricted = (TOOL_SCHEMAS + CTX_SCHEMAS if ctx else TOOL_SCHEMAS), int(os.environ.get("PS_COMPLETION_CAP", "2048")), False  # Inkling pilot deviation: always-on reasoning needs a larger cap
     if harness == "v6":
         cap = V6_COMPLETION_CAP

@@ -10,10 +10,10 @@ from mcp.client.stdio import stdio_client
 from test_loop import EDIT, FINISH, scripted, test_command
 
 
-def test_codex_plugin_forwards_owner_storage_setting():
+def test_codex_plugin_forwards_owner_storage_and_harness_settings():
     manifest = Path(__file__).resolve().parents[1] / ".mcp.json"
     config = json.loads(manifest.read_text(encoding="utf-8"))["mcpServers"]["patchsmith"]
-    assert "PS_DATA_DIR" in config["env_vars"]
+    assert {"PS_DATA_DIR", "PS_HARNESS"} <= set(config["env_vars"])
 
 
 def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_path):
