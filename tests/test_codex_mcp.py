@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 import sys
@@ -7,6 +8,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from test_loop import EDIT, FINISH, scripted, test_command
+
+
+def test_codex_plugin_forwards_owner_storage_and_harness_settings():
+    manifest = Path(__file__).resolve().parents[1] / ".mcp.json"
+    config = json.loads(manifest.read_text(encoding="utf-8"))["mcpServers"]["patchsmith"]
+    assert {"PS_DATA_DIR", "PS_HARNESS"} <= set(config["env_vars"])
 
 
 def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_path):
@@ -30,7 +37,7 @@ def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
-                assert [tool.name for tool in (await session.list_tools()).tools] == ["implement_task", "recent_runs", "inspect_hardware", "task_preflight", "revise_proposal", "queue_task", "task_status", "compare_models", "record_router_outcome"]
+                assert [tool.name for tool in (await session.list_tools()).tools] == ["implement_task", "recent_runs", "inspect_hardware", "task_preflight", "revise_proposal", "queue_task", "task_status", "cancel_task", "compare_models", "record_router_outcome"]
                 arguments = {"task": "Make the value 2.", "workdir": str(repo), "category": "bug1"}
                 refused = await session.call_tool("implement_task", {**arguments, "mode": "apply"})
                 assert refused.isError
@@ -46,3 +53,35 @@ def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_
     assert result["applied"] is False and "+value = 2" in result["diff"]
     assert Path(result["patch_path"]).is_relative_to(data)
     assert (repo / "app.py").read_bytes() == b"value = 1\n"
+
+
+def test_default_comparison_hands_back_without_model_calls(repo, tmp_path):
+    from test_proposals import snapshot
+
+    data = tmp_path / "data"
+    before = snapshot(repo)
+
+    async def compare(endpoint):
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-B", str(Path(__file__).resolve().parents[1] / "codex_mcp.py")],
+            env={**os.environ, "PS_ENDPOINT": endpoint, "PS_DATA_DIR": str(data), "PS_ROUTER_MODE": ""},
+        )
+        async with stdio_client(params) as streams:
+            async with ClientSession(*streams) as session:
+                await session.initialize()
+                tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+                assert set(tools["compare_models"].inputSchema["properties"]) == {"task", "workdir", "models"}
+                response = await session.call_tool("compare_models", {
+                    "task": "Fix app", "workdir": str(repo), "models": ["a", "b"],
+                })
+                assert not response.isError, response
+                return response.structuredContent
+
+    with scripted() as (endpoint, seen):
+        result = asyncio.run(asyncio.wait_for(compare(endpoint), timeout=30))
+    assert not seen and not list(data.rglob("*.diff"))
+    assert snapshot(repo) == before
+    assert result["status"] == "frontier_required"
+    assert result["proposal_count"] == 0
+    assert all(item["result"]["status"] == "frontier_required" for item in result["comparisons"])

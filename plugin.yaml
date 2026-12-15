@@ -7,6 +7,10 @@ provides_tools:
   - implement_task
   - apply_patch
   - task_status
+  - cancel_task
+  - task_preflight
+  - revise_proposal
+  - compare_models
   - inspect_hardware
   - record_router_outcome
 requires_env:
@@ -30,7 +34,7 @@ requires_env:
     required: false
 
   - name: PS_ROUTER_MODE
-    description: "frontier-only (default), shadow, or route. Frontier returns a subscription-host handoff."
+    description: "frontier-only (default), local, shadow, or route. Frontier returns a subscription-host handoff."
     required: false
   - name: PS_ROUTER_HTTP400_MINUTES
     description: "Provisional HTTP 400 cooldown N (default 5 minutes); to measure."

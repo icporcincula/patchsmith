@@ -2,7 +2,16 @@
 
 ## Current
 
-E39 routing is implemented locally, defaulting to frontier-only subscription-host handoff. See [ROUTER.md](docs/ROUTER.md).
+Unreleased. Host handoff remains the default. See [the execution modes](docs/ROUTER.md).
+
+## 2026-12-14 - Local proposal workflow
+
+- Forward the owner's `PS_DATA_DIR` through the Codex plugin so separate profiles can keep proposals and history apart.
+- Set `PS_ROUTER_MODE=local` to run a task without a routing category. Preflight checks the server's model list.
+- Comparisons count saved patches and preserve each outcome. Local results include the test command and exit code.
+- Use `cancel_task` for background jobs. Running jobs stop at a checkpoint.
+- Hermes callers must now pass the original `patch_sha256` with `patch_path`. Application consumes the proposal once.
+- Reproduce the offline walkthrough with `python -B -m pytest tests/test_local_review.py -q`. The server responses are scripted. Desktop installation and real model performance remain unverified.
 
 ## 2026-11-14 — E39 router
 

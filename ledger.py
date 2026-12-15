@@ -30,6 +30,10 @@ def record(result, seconds, mode):
                "turns": result["turns"], "seconds": seconds,
                "tokens_est": result["tokens_est"], "mode": mode,
                "files_changed": result["files_changed"],
+               "executor": result.get("executor"), "model": result.get("model"),
+               "verification": result.get("verification", {}).get("outcome"),
+               "exit_code": result.get("verification", {}).get("exit_code"),
+               "patch_sha256": result.get("patch_sha256"),
                "patch_path": result.get("patch_path"),
                "transcript_path": result.get("transcript_path")}
         # Unique, exclusive records avoid lost updates across Hermes processes.

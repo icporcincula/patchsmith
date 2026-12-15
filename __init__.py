@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .hardware import inspect_hardware
 from .ledger import status_command
-from .jobs import start, task_status
+from .jobs import cancel_task, start, task_status
 
 from .loop import DEFAULT_MODE, implement
 from .patches import apply_patch
@@ -35,7 +35,7 @@ SCHEMA = {
                            "description": "Return a process-local job_id immediately; poll task_status and keep Hermes open."},
             "keep_partial": {"type": "boolean", "default": False},
             "mode": {"type": "string", "enum": ["apply", "propose"], "default": DEFAULT_MODE,
-                     "description": "Propose an isolated patch for review by default. Use apply to edit the checkout directly."},
+                     "description": "Propose an isolated patch for review by default. Local and routed execution always use proposals."},
         },
         "required": ["task", "workdir"],
         "additionalProperties": False,
@@ -70,8 +70,10 @@ APPLY_SCHEMA = {
     "name": "apply_patch",
     "description": "Apply a saved Patchsmith proposal only after the user approves its returned diff. Refuses stale or tampered patches.",
     "parameters": {"type": "object", "properties": {
-        "patch_path": {"type": "string", "description": "Exact patch_path returned by implement_task in propose mode."}},
-        "required": ["patch_path"], "additionalProperties": False},
+        "patch_path": {"type": "string", "description": "Exact patch_path returned by implement_task in propose mode."},
+        "patch_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$",
+                         "description": "Original hash returned with the full patch approved by the user."}},
+        "required": ["patch_path", "patch_sha256"], "additionalProperties": False},
 }
 
 
@@ -151,6 +153,9 @@ def register(ctx) -> None:
     )
 
     ctx.register_tool(name="task_status", toolset="patchsmith", schema=STATUS_SCHEMA, handler=task_status)
+    ctx.register_tool(name="cancel_task", toolset="patchsmith", handler=cancel_task,
+                      schema={**STATUS_SCHEMA, "name": "cancel_task",
+                              "description": "Cancel queued work or stop after the current model or test call."})
     ctx.register_command("patchsmith", status_command,
                          description="Show recent Patchsmith runs and estimated local tokens.", args_hint="status")
     ctx.register_skill("delegate", Path(__file__).parent / "skills" / "delegate" / "SKILL.md",

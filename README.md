@@ -1,13 +1,10 @@
 # patchsmith
 
-A local coding plugin for Hermes, a Codex desktop beta and Claude Code. Your main agent hands a **single, well-specified coding task** to a **local model** (served through a local OpenAI-compatible endpoint; only Ollama has been measured). The local model edits the code under hard budgets and the tool returns the diff.
-
-Why: the expensive model keeps its context and tokens for planning and review. The mechanical edit-run-fix loop runs on your own machine, with zero API spend and no code leaving it.
+Patchsmith lets Codex desktop, Claude Code and Hermes request a small code change, review the complete diff and decide whether to apply it. The default hands the task back to the host without calling a model. For local work, set `PS_ROUTER_MODE=local` before launching the host. Patchsmith uses the configured endpoint and never calls a hosted fallback on its own.
 
 ## Install
 
-**E39 local development:** `PS_ROUTER_MODE=frontier-only` is now the default, returning a subscription-host handoff. Shadow and route are opt-in. Read [the router contract](docs/ROUTER.md) before enabling local routing. Offline validation only; no new model benchmark.
-
+For conditional routing and shadow logging, see [the router contract](docs/ROUTER.md).
 
 ### Codex desktop beta
 
@@ -25,7 +22,15 @@ Restart the app if the marketplace does not appear, then open a new local
 Codex chat in the target project.
 
 Start a local tool-calling model, for example Ollama with `qwen3.5:9b`.
-Set any needed `PS_*` environment variables before launching Codex.
+For example, in PowerShell before launching Codex for a trusted Python project:
+
+```powershell
+$env:PS_ROUTER_MODE = "local"
+$env:PS_MODEL = "qwen3.5:9b"
+$env:PS_TEST_COMMAND = "python -m pytest -q"
+```
+
+Use the project's own test command.
 `PS_TEST_COMMAND` should be a trusted command suitable for the selected
 checkout. Without it, the result is unverified.
 
@@ -35,10 +40,12 @@ diff for review.” Codex exposes `implement_task(task, workdir)`, where
 `~/.patchsmith/proposals/`. Codex can apply an approved patch as a separate
 action. The Hermes instructions below cover the Hermes-specific apply tool.
 Codex also exposes read-only `recent_runs` and `inspect_hardware` tools.
+Use `cancel_task(job_id)` to remove waiting work or request cancellation of a running job. Poll until `cancelled` or `completed`. A running request or test can finish before cancellation takes effect. When status is `finishing`, review the eventual result.
+
 For a slow task, use `queue_task(task, workdir)` and poll `task_status(job_id)` in the same Codex process. Up to ten tasks wait in a process-local FIFO queue; one runs at a time.
-Run `task_preflight(workdir)` to check the project, trusted test command and local endpoint before delegation. A reachable endpoint does not prove the selected model is loaded or suitable.
+Run `task_preflight(workdir)` to check the project, trusted test command and local endpoint before delegation. In local mode this checks the exact model ID in `/v1/models`. Listing a model does not prove it can generate a patch. Host-only preflight skips the network check.
 Use `revise_proposal(patch_path, task, feedback)` to make a new proposal after review. Provide the full task again; the original checkout must still match the saved proposal. The previous patch is context only, and the new diff needs its own review.
-Use `compare_models(task, workdir, models=["model-a", "model-b"])` to run the same task sequentially through two local models. It returns both proposal results, including verification, timing and token estimates. No patch is selected or applied automatically.
+Use `compare_models(task, workdir, models=["model-a", "model-b"])` to run the same task sequentially through two local models. Check `proposal_count` and each result. Two saved patches give `done`, one gives `partial`, two handoffs give `frontier_required`, and other empty comparisons give `error`. No patch is selected or applied automatically.
 
 ### Claude Code
 
@@ -50,7 +57,7 @@ claude plugin marketplace add .
 claude plugin install patchsmith@patchsmith-local
 ```
 
-Set `PS_ENDPOINT`, `PS_MODEL` and `PS_TEST_COMMAND` in the environment you launch `claude` from; unset or empty values fall back to the defaults (Ollama on `127.0.0.1:11434`, `qwen3.5:9b`). Proposals are saved under `~/.patchsmith/proposals/`; Claude Code applies an approved patch itself after checking the saved hash.
+Set `PS_ROUTER_MODE=local`, `PS_ENDPOINT`, `PS_MODEL` and `PS_TEST_COMMAND` in the environment you launch `claude` from; unset or empty values fall back to the defaults (Ollama on `127.0.0.1:11434`, `qwen3.5:9b`). Proposals are saved under `~/.patchsmith/proposals/`; Claude Code applies an approved patch itself after checking the saved hash.
 
 ### Hermes
 
@@ -64,6 +71,8 @@ You need a local OpenAI-compatible server with a tool-calling model, for example
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `PS_DATA_DIR` | `~/.patchsmith` in Codex | Optional private directory for proposals and run history. Set it outside the checkout before launching Codex. |
+| `PS_ROUTER_MODE` | `frontier-only` | Choose one of `frontier-only`, `local`, `shadow` or `route` before startup |
 | `PS_ENDPOINT` | `http://127.0.0.1:11434/v1` | Local API base (must be a local address) |
 | `PS_MODEL` | `qwen3.5:9b` | Model identifier |
 | `PS_MAX_TURNS` | `25` | Model turns per task (hard cap 60) |
@@ -78,22 +87,22 @@ For per-project defaults, run `python -B profile_cli.py <absolute-project-path> 
 ## The tool
 
 `implement_task(task, workdir, max_turns?, context_budget_tokens?, model?, keep_partial?, mode?, attempts?, fallback_model?)` returns JSON:
-`status` (`done` / `blocked` / `error`), `reason`, `turns`, `tokens_est`, `files_changed`, `diff`, `note`, `transcript_path`, `patch_path`, `patch_sha256`, `base_head`, `applied`, `attempt_history`, `handback`.
-The `verification` object states `passed`, `failed`, `not_run`, or `not_configured`, with clipped test output. A `done` result without configured tests is explicitly unverified.
+`status` (`done` / `blocked` / `error` / `frontier_required`), `reason`, `turns`, `tokens_est`, `files_changed`, `diff`, `note`, `transcript_path`, `patch_path`, `patch_sha256`, `base_head`, `applied`, `attempt_history`, `handback`.
+The `verification` object reports `passed`, `failed`, `timed_out`, `inconclusive`, `not_run`, or `not_configured`. A local result includes the command, exit code when available and clipped test output. A pass covers only that command. A `done` result without configured tests is explicitly unverified.
 
 ## Propose, review, apply
 
-By default, `implement_task` runs in a temporary detached Git worktree and returns a proposal. For a plain directory, it uses a temporary copy. Dirty, ignored and untracked files are copied so the model sees the current bytes. Linked checkout content is refused. The temporary checkout is removed when the run finishes, including on failure. Your original checkout receives no code, transcript or patch writes during proposal generation.
+In local mode, `implement_task` runs in a temporary detached Git worktree and returns a proposal. For a plain directory, it uses a temporary copy. Dirty, ignored and untracked files are copied so the model sees the current bytes. Linked checkout content is refused. The temporary checkout is removed when the run finishes, including on failure. Your original checkout receives no code, transcript or patch writes during proposal generation.
 
 A successful proposal returns its diff, `patch_path`, SHA-256 in `patch_sha256`, `base_head`, and `applied: false`. The complete patch and provenance record live beside the transcript under `<hermes home>/plugin-data/patchsmith/proposals/<id>/`. The returned diff may be clipped; the saved patch is complete. Only ordinary text patches are supported.
 
 1. Call `implement_task(task=..., workdir=...)`.
-2. Show the returned diff for review and obtain the user's approval.
-3. Call `apply_patch(patch_path=...)` with that exact saved path.
+2. Read the full saved diff if clipped. Obtain approval for that exact diff and retain its original hash.
+3. In Hermes call `apply_patch(patch_path=..., patch_sha256=...)` with both original values. Codex and Claude Code apply manually after checking the hash and base.
 
 `apply_patch` verifies the stored hash, original HEAD and branch, affected file bytes/modes and index entries. It validates the patch's actual paths against the same jail and test-file restrictions as the coding loop, then runs `git apply --check` before applying. A stale or tampered patch is refused; unrelated local edits are preserved. The result reports `applied: true` only after application. Tests run in the isolated proposal; rerun the authorized tests after applying if you need verification against later unrelated edits.
 
-Pass `mode="apply"` explicitly to edit the checkout directly under the existing rollback rules. Git-backed proposals require an initial commit. Storage must be outside the chosen workdir. Detached worktrees share repository metadata, and the configured test command runs with your local permissions.
+Local and routed tasks always propose changes. Hermes reserves each proposal once immediately before Git applies it. If interrupted, inspect the checkout and request a fresh proposal. Manual application by a host is outside this protection. Git-backed proposals require an initial commit. Storage must be outside the chosen workdir. Detached worktrees share repository metadata, and the configured test command runs with your local permissions.
 
 ## Retries and failure handback
 
