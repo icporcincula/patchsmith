@@ -15,9 +15,10 @@ All three passed their saved attempts on the seven easy fixtures. The 159 rows i
 Use Git and Python 3.12 in a new directory. No GPU, credentials or model download required.
 
 ```sh
-git clone --filter=blob:none --no-checkout https://github.com/icporcincula/porsync-research.git evidence
+git clone --filter=blob:none --sparse https://github.com/icporcincula/porsync-research.git evidence
 cd evidence
-git checkout bd4c926184f4d99b02438024ccf9c53e8993b7d6 -- docs/patchsmith/comparison-2026-11-16
+git switch --detach bd4c926184f4d99b02438024ccf9c53e8993b7d6
+git sparse-checkout set docs/patchsmith/comparison-2026-11-16
 python -B docs/patchsmith/comparison-2026-11-16/analyze.py
 ```
 
