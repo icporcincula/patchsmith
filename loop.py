@@ -266,6 +266,8 @@ def _ctx_call(ctx, call, turn):
 
 
 def run_loop(session, client, task, turns, budget, log, result, runtime=None):
+    if turns <= 0:
+        return "blocked", "max_turns", "No model turns remain for editing."
     if getattr(session, "editor", "native") == "aider":
         from .aider_backend import run
         return run(session, client, task, budget, log, result, runtime)

@@ -85,3 +85,12 @@ def test_default_comparison_hands_back_without_model_calls(repo, tmp_path):
     assert result["status"] == "frontier_required"
     assert result["proposal_count"] == 0
     assert all(item["result"]["status"] == "frontier_required" for item in result["comparisons"])
+
+
+def test_host_editor_and_case_controls():
+    root = Path(__file__).resolve().parents[1]
+    codex = json.loads((root / ".mcp.json").read_text())["mcpServers"]["patchsmith"]
+    claude = json.loads((root / ".claude-plugin/plugin.json").read_text())["mcpServers"]["patchsmith"]
+    for key, default in {"PS_EDITOR": "native", "PS_CASE_VERIFY": "0", "PS_CASE_ATTEMPTS": "1"}.items():
+        assert key in codex["env_vars"]
+        assert claude["env"][key] == "${" + key + ":-" + default + "}"

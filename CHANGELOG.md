@@ -2,6 +2,8 @@
 
 ## Current
 
+2026-12-19 ? Claude defaults to the native editor. Claude and Codex forward both case controls. Editors stop when case generation or prediction uses the final turn.
+
 Stage 1 adds opt-in blind expectation agreement via `PS_CASE_VERIFY=1`; v5 defaults remain unchanged.
 
 Opt-in model-generated string regression cases use an owner-configured fixed runner before edits and during final verification.

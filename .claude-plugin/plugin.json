@@ -23,7 +23,7 @@
       "env": {
         "PS_HARNESS": "${PS_HARNESS:-}",
         "PS_DATA_DIR": "${PS_DATA_DIR:-}",
-        "PS_EDITOR": "${PS_EDITOR:-}",
+        "PS_EDITOR": "${PS_EDITOR:-native}",
         "PS_AIDER_PYTHON": "${PS_AIDER_PYTHON:-}",
         "PS_ENDPOINT": "${PS_ENDPOINT:-http://127.0.0.1:11434/v1}",
         "PS_MODEL": "${PS_MODEL:-}",
@@ -38,7 +38,9 @@
         "PS_ROUTER_MODE": "${PS_ROUTER_MODE:-frontier-only}",
         "PS_ROUTER_HTTP400_MINUTES": "${PS_ROUTER_HTTP400_MINUTES:-}",
         "PS_ROUTER_CLEAN_MINUTES": "${PS_ROUTER_CLEAN_MINUTES:-}",
-        "PS_ROUTER_RAM_FLOOR_BYTES": "${PS_ROUTER_RAM_FLOOR_BYTES:-}"
+        "PS_ROUTER_RAM_FLOOR_BYTES": "${PS_ROUTER_RAM_FLOOR_BYTES:-}",
+        "PS_CASE_VERIFY": "${PS_CASE_VERIFY:-0}",
+        "PS_CASE_ATTEMPTS": "${PS_CASE_ATTEMPTS:-1}"
       }
     }
   }

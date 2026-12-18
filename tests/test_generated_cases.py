@@ -227,3 +227,17 @@ def test_blind_failure_closed(repo, tmp_path, monkeypatch, failure):
     assert result['status'] == 'error'
     assert result['turns'] == 1
     assert len(client.prompts) == 1
+
+
+@pytest.mark.parametrize("turns", [1, 2])
+def test_case_consumes_last_aider_turn(repo, tmp_path, monkeypatch, turns):
+    from patchsmith_plugin import aider_backend
+    _case_env(monkeypatch, test_command(*PRINT_VALUE))
+    monkeypatch.setenv("PS_CASE_VERIFY", str(turns - 1))
+    monkeypatch.setattr(aider_backend, "run", lambda *a: pytest.fail("extra editor turn"))
+    session = Session(repo, test_command("-B", "-c", "pass"))
+    session.editor = "aider"
+    client = ScriptedCases(*['{"input":"x","expected":"2"}'] * turns)
+    result = loop.execute(session, client, "Fix", turns, 5000, False, log_dir=tmp_path)
+    assert result["status"] == "blocked"
+    assert result["turns"] == len(client.prompts) == turns
