@@ -184,4 +184,29 @@ def test_recovery_keeps_live_context_and_turns(repo, monkeypatch):
     assert result["status"] == "done"
     assert result["turns"] == 4
     assert contexts[0] is contexts[1]
-    assert sorted(contexts[0].turns) == [1, 3]
+    assert sorted(contexts[0].turns) == [1, 2, 3, 4]
+
+
+def test_explicit_finish_closes_native_tool_history(repo, tmp_path, monkeypatch):
+    import json
+    monkeypatch.setenv("PS_HARNESS", "v5")
+    monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
+    monkeypatch.setenv("PS_CTX_MODE", "model")
+    class NativeClient:
+        model = "scripted"
+        url = "http://localhost/v1"
+        def complete(self, messages, tools, cap):
+            return {"role": "assistant", "tool_calls": [
+                {"id": "finish", "type": "function", "function": {
+                    "name": "finish", "arguments": json.dumps({"status": "done", "note": "Done"})}},
+                {"id": "late", "type": "function", "function": {
+                    "name": "edit_file", "arguments": json.dumps({"path": "app.py", "old": "1", "new": "9"})}}
+            ]}, {}
+    session = Session(repo, "")
+    result = {"turns": 0, "tokens_est": 0}
+    with (tmp_path / "history.jsonl").open("w") as log:
+        assert loop.run_loop(session, NativeClient(), "Fix", 2, 30000, log, result)[0] == "done"
+    messages, _, _, ctx = session._gate_resume
+    assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == ["finish", "late"]
+    assert 1 in ctx.turns
+    assert (repo / "app.py").read_bytes() == b"value = 1\n"

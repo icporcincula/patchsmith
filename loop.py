@@ -351,7 +351,7 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         tool_calls = message.get("tool_calls", [])
         idle = 0 if tool_calls else idle + 1
         group = [message]
-        for call in tool_calls:
+        for call_index, call in enumerate(tool_calls):
             if cancelled():
                 return "blocked", "cancelled", "Cancelled before the next tool call."
             if runtime:
@@ -373,6 +373,15 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
             messages.append(reply)
             group.append(reply)
             if session.finished:
+                # Complete the protocol group without executing tools after finish.
+                for pending in tool_calls[call_index + 1:]:
+                    skipped = {"role": "tool", "tool_call_id": pending["id"],
+                               "content": "Not executed: completion was already requested."}
+                    messages.append(skipped)
+                    group.append(skipped)
+                    emit(log, skipped)
+                if ctx:
+                    ctx.record(turn, group)
                 status, note = session.finished
                 return status, "model_blocked" if status == "blocked" else None, note
             if repeated:

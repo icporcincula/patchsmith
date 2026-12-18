@@ -62,3 +62,7 @@ report whether tests actually ran and passed.
 - Defaulted coding tasks to proposal mode and preserved explicit direct apply for benchmarks and callers that need it.
 - Protected additional Python, Go, and JavaScript/TypeScript test files and conventional test directories.
 - Added offline CI and pre-commit checks, documented publishing, and replaced the placeholder GitHub install command.
+
+## 2026-12-18 - Native finish history repair
+
+Record explicit-finish context groups and answer trailing tool calls as skipped before recovery. Added offline coverage for protocol completeness and prevention of edits after finish.
