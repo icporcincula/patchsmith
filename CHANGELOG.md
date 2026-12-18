@@ -2,9 +2,15 @@
 
 ## Current
 
+The opt-in [verification gate](docs/verification-gate.md) supports one bounded native correction before final verification.
+
 The source branch now supports [optional Aider editing and proposal attribution](docs/EDITORS.md). Native editing remains the local default.
 
 [v0.4.0-alpha.1](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.1) pins the experimental source at `e28bfd5`. Host handoff remains the default. See [the execution modes](docs/ROUTER.md).
+
+## 2026-12-18 - Unreleased verification recovery
+
+Retain the native conversation and shared budgets for one correction after actionable completion-check failures. Invalid evidence and safety or infrastructure failures stop without recovery. Offline scripted coverage includes both completion paths and budget exhaustion.
 
 ## 2026-12-15 - Unreleased proposal tools
 

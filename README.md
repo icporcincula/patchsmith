@@ -8,6 +8,8 @@ Ask Codex, Claude Code or Hermes for a small fix. A local model edits an isolate
 
 **On this branch** [Choose the Aider editor or trace a change with `blame`](docs/EDITORS.md). Both features are newer than the tagged alpha.
 
+The opt-in [completion verification gate](docs/verification-gate.md) allows one bounded native correction using failed-check feedback.
+
 **Local execution is opt-in.** Set `PS_ROUTER_MODE=local` before starting your host. Otherwise the host keeps the task and Patchsmith makes no model call. Patchsmith never selects a hosted fallback. Only use trusted projects and test commands. Checkout isolation does not sandbox test code.
 
 **How does it compare with Aider?** Aider with test feedback passed all 30 harder attempts in our earlier experiment. Patchsmith passed 47 of 50. [Recompute the results](docs/AIDER.md) from the archived rows. That experiment used a different model from the replay.

@@ -1,6 +1,7 @@
 """Bounded model orchestration and post-run verification."""
 
 from collections import Counter
+import hashlib
 import json
 import subprocess
 import os
@@ -271,9 +272,9 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
     harness = os.environ.get("PS_HARNESS")
     if harness in ("v2", "v3", "v4", "v5", "v6"):
         task += _file_listing(session.root)
-    if harness == "v4":
+    if harness == "v4" and not getattr(session, "_gate_resume", None):
         task += _preload(session) + "\n\nMake the fix with edit_file, then call run_tests."
-    if harness in ("v5", "v6"):
+    if harness in ("v5", "v6") and not getattr(session, "_gate_resume", None):
         task += _preload_v5(session) + "\n\nMake the fix with edit_file, then call run_tests."
     ctx_mode = os.environ.get("PS_CTX_MODE", "harness")  # E59: harness (v5 elision) | model | none
     if ctx_mode not in ("harness", "model", "none"):
@@ -285,8 +286,13 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         {"role": "user", "content": task},
     ]
     ctx = ContextManager(messages) if ctx_mode == "model" else None
-    calls = Counter()
-    adjustment = 0
+    resumed = getattr(session, "_gate_resume", None)
+    if resumed:
+        messages, calls, adjustment, ctx = resumed
+        messages.append({"role": "user", "content": session._gate_feedback})
+    else:
+        calls, adjustment = Counter(), 0
+    session._gate_resume = None
     idle = 0
     green_turn = None
     emit(log, {"event": "start", "model": client.model, "endpoint": client.url,
@@ -294,7 +300,8 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
     tools, cap, restricted = (TOOL_SCHEMAS + CTX_SCHEMAS if ctx else TOOL_SCHEMAS), int(os.environ.get("PS_COMPLETION_CAP", "2048")), False  # Inkling pilot deviation: always-on reasoning needs a larger cap
     if harness == "v6":
         cap = V6_COMPLETION_CAP
-    for turn in range(1, turns + 1):
+    offset = result["turns"] if resumed else 0
+    for turn in range(offset + 1, offset + turns + 1):
         if cancelled():
             return "blocked", "cancelled", "Cancelled before the next model call."
         if runtime:
@@ -338,6 +345,8 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         emit(log, message)
         if not live and result["tokens_est"] > budget:
             return "blocked", "context_budget", "The model response exhausted the context budget."
+        if os.environ.get("PS_VERIFICATION_GATE") == "1":
+            session._gate_resume = (messages, calls, adjustment, ctx)
         messages.append(message)
         tool_calls = message.get("tool_calls", [])
         idle = 0 if tool_calls else idle + 1
@@ -376,7 +385,7 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         if session.green:
             if green_turn is None:
                 green_turn = turn
-            if turn > green_turn or turn == turns:
+            if turn > green_turn or turn == offset + turns:
                 return "done", "auto_finish", "Tests passed after the final edit."
         else:
             green_turn = None
@@ -421,6 +430,38 @@ def handback(history):
             "suggested_next": advice}
 
 
+def _gate_state(session):
+    from .tools import capture
+    snapshot = {}
+    for name in session.walk_files():
+        state = capture(session.root / name)
+        if state is None:
+            raise RuntimeError("File disappeared during verification.")
+        data = os.fsencode(state.data) if isinstance(state.data, str) else state.data
+        snapshot[name] = (state.mode, hashlib.sha256(data).digest())
+    return snapshot
+
+
+def _gate_check(session, command, runtime):
+    if cancelled():
+        raise RuntimeError("Verification cancelled.")
+    if runtime:
+        runtime.remaining()
+    state = _gate_state(session)
+    probe = Session(session.root, command)
+    probe.router_runtime = runtime
+    output = probe.run_tests()
+    if runtime:
+        runtime.remaining()
+    if cancelled():
+        raise RuntimeError("Verification cancelled.")
+    if state != _gate_state(session):
+        raise RuntimeError("Files changed during verification.")
+    if probe.test_timed_out or probe.test_exit_code not in (0, 1):
+        raise RuntimeError("Verification infrastructure failed: " + output)
+    return probe.test_exit_code, output
+
+
 def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None, runtime=None):
     in_place = log_dir is None
     log_dir = log_dir or session.root / TRANSCRIPTS
@@ -445,16 +486,22 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                 session.writer = active_client.model
                 session.harness = os.environ.get("PS_HARNESS") or "base"
                 session.log_write = lambda event: emit(log, {"event": "write", "attempt": attempt, **event})
+            session._gate_resume = None
             session.last_test = ""
             session.test_exit_code = None
             session.test_timed_out = False
+            gate = os.environ.get("PS_VERIFICATION_GATE") == "1"
             try:
                 before = session.test_snapshot()
                 head = session.head()
                 result["base_head"] = head[1].strip() or None
+                reproducer = os.environ.get("PS_ISSUE_REPRODUCER", "").strip()
+                baseline = None
+                if gate and reproducer:
+                    baseline, _ = _gate_check(session, reproducer, runtime)
                 status, reason, note = run_loop(session, active_client, retry_task,
                                                turns - result["turns"], budget, log, result, runtime)
-                if status == "done" and session.argv and not session.green and not cancelled():
+                if not gate and status == "done" and session.argv and not session.green and not cancelled():
                     if runtime:
                         runtime.remaining()
                         session.router_runtime = runtime
@@ -463,6 +510,61 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                         runtime.remaining()
                     if not session.green:
                         status, reason, note = "blocked", "tests_failed", "Configured tests did not pass after an edit."
+                recovered = False
+                while gate and status == "done":
+                    changed_files, current_diff = session.patch(limit=None)
+                    if not changed_files or not current_diff.strip():
+                        status, reason, note = "blocked", "empty_patch", "No current edit to verify."
+                    elif not session.argv or not reproducer:
+                        status, reason, note = "blocked", "unverified", "Configure tests and PS_ISSUE_REPRODUCER."
+                    elif baseline != 1:
+                        status, reason, note = "blocked", "unverified", "Issue reproducer did not fail on baseline."
+                    else:
+                        session.green = False
+                        session.test_exit_code = None
+                        session.last_test = ""
+                        session.test_timed_out = False
+                        verification_state = _gate_state(session)
+                        code, repro_output = _gate_check(session, reproducer, runtime)
+                        tests, session.last_test = _gate_check(session, session.command, runtime)
+                        if verification_state != _gate_state(session):
+                            raise RuntimeError("Files changed during verification.")
+                        session.test_exit_code = tests
+                        session.green = code == 0 and tests == 0
+                        if not session.green:
+                            status, reason, note = "blocked", "unverified", "Resolution and green tests required."
+                    if session.green or status != "blocked" or reason != "unverified":
+                        break
+                    if (recovered or baseline != 1 or not session.argv or not reproducer
+                            or not changed_files or not current_diff.strip()
+                            or getattr(session, "editor", "native") != "native"
+                            or result["turns"] >= turns
+                            or (os.environ.get("PS_BUDGET_MODE") == "cumulative"
+                                and result["tokens_est"] >= budget)
+                            or cancelled()):
+                        break
+                    changed, failures = session.restore_tests(before)
+                    if changed or failures:
+                        status, reason, note = "blocked", "test_files_modified", "Tests changed before recovery."
+                        break
+                    if session.head() != head:
+                        status, reason, note = "blocked", "git_state_changed", "HEAD or branch changed."
+                        break
+                    if runtime:
+                        runtime.remaining()
+                    recovered = True
+                    feedback = "Completion verification failed. Correct the repair once, then finish.\n"
+                    if code:
+                        feedback += "Issue reproducer: " + clip(repro_output, 1200) + "\n"
+                    if tests:
+                        feedback += "Configured tests: " + clip(session.last_test, 1200)
+                    session._gate_feedback = feedback
+                    session.finished = None
+                    session.green = False
+                    emit(log, {"event": "verification_recovery", "feedback": feedback})
+                    status, reason, note = run_loop(
+                        session, active_client, retry_task + "\n" + feedback,
+                        turns - result["turns"], budget, log, result, runtime)
             except Exception as exc:
                 from .router import Escalate
                 escalation = (str(exc) if isinstance(exc, Escalate) else runtime.error(exc)) if runtime else None
@@ -488,6 +590,7 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
             result["attempt_history"].append(row)
             emit(log, {"event": "attempt", **row})
             retry = (status == "blocked" and reason not in {"test_files_modified", "git_state_changed"}
+                     and not gate
                      and attempt < attempts and result["turns"] < turns and result["tokens_est"] < budget)
             if cancelled(final=not retry):
                 status, reason, note = "blocked", "cancelled", "Cancelled. No proposal saved."
