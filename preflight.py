@@ -50,7 +50,18 @@ def inspect(workdir):
                 note = "Model listed. Generation and tests have not run."
                 if mode == "route":
                     note += " Routing gates may still return the task to the host."
-    return {"status": "ready" if all(checks.values()) else "needs_setup", "workdir": str(root),
+    editor = os.environ.get("PS_EDITOR", "native")
+    checks["editor_available"] = editor == "native"
+    if editor == "aider" and mode == "local":
+        from .aider_backend import worker
+        try:
+            worker({"fence": ["~~~", "~~~"]})
+            checks["editor_available"] = True
+        except (OSError, ValueError) as exc:
+            note = str(exc)
+    elif editor != "native":
+        note = "Select native or use PS_EDITOR=aider with PS_ROUTER_MODE=local."
+    return {"editor": editor, "status": "ready" if all(checks.values()) else "needs_setup", "workdir": str(root),
             "mode": mode, "model": model, "endpoint": endpoint, "note": note,
             "max_turns": positive(os.environ.get("PS_MAX_TURNS", 25), "max_turns", 60),
             "context_budget_tokens": positive(os.environ.get("PS_CTX_BUDGET", 24000), "context_budget_tokens"),

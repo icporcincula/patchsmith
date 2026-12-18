@@ -19,7 +19,10 @@ def revise(args):
     task = (args["task"] + "\n\nRevise the previous proposal using this review feedback:\n"
             + args["feedback"] + "\n\nPrevious proposed diff (context only; start from the original checkout):\n"
             + clip(payload.decode("utf-8"), 4000))
-    result = implement({"task": task, "workdir": str(workdir), "mode": "propose"})
+    result = implement({"task": task, "workdir": str(workdir), "mode": "propose",
+                        "files": record.get("targets", list(record.get("files", {}))),
+                        "_parent": {"proposal": Path(args["patch_path"]).parent.name,
+                                    "sha256": record.get("sha256")}})
     result["revised_from"] = args["patch_path"]
     return result
 

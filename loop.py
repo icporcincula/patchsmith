@@ -1,6 +1,7 @@
 """Bounded model orchestration and post-run verification."""
 
 from collections import Counter
+import hashlib
 import json
 import subprocess
 import os
@@ -265,12 +266,17 @@ def _ctx_call(ctx, call, turn):
 
 
 def run_loop(session, client, task, turns, budget, log, result, runtime=None):
+    if turns <= 0:
+        return "blocked", "max_turns", "No model turns remain for editing."
+    if getattr(session, "editor", "native") == "aider":
+        from .aider_backend import run
+        return run(session, client, task, budget, log, result, runtime)
     harness = os.environ.get("PS_HARNESS")
     if harness in ("v2", "v3", "v4", "v5", "v6"):
         task += _file_listing(session.root)
-    if harness == "v4":
+    if harness == "v4" and not getattr(session, "_gate_resume", None):
         task += _preload(session) + "\n\nMake the fix with edit_file, then call run_tests."
-    if harness in ("v5", "v6"):
+    if harness in ("v5", "v6") and not getattr(session, "_gate_resume", None):
         task += _preload_v5(session) + "\n\nMake the fix with edit_file, then call run_tests."
     ctx_mode = os.environ.get("PS_CTX_MODE", "harness")  # E59: harness (v5 elision) | model | none
     if ctx_mode not in ("harness", "model", "none"):
@@ -282,8 +288,13 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         {"role": "user", "content": task},
     ]
     ctx = ContextManager(messages) if ctx_mode == "model" else None
-    calls = Counter()
-    adjustment = 0
+    resumed = getattr(session, "_gate_resume", None)
+    if resumed:
+        messages, calls, adjustment, ctx = resumed
+        messages.append({"role": "user", "content": session._gate_feedback})
+    else:
+        calls, adjustment = Counter(), 0
+    session._gate_resume = None
     idle = 0
     green_turn = None
     emit(log, {"event": "start", "model": client.model, "endpoint": client.url,
@@ -291,7 +302,8 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
     tools, cap, restricted = (TOOL_SCHEMAS + CTX_SCHEMAS if ctx else TOOL_SCHEMAS), int(os.environ.get("PS_COMPLETION_CAP", "2048")), False  # Inkling pilot deviation: always-on reasoning needs a larger cap
     if harness == "v6":
         cap = V6_COMPLETION_CAP
-    for turn in range(1, turns + 1):
+    offset = result["turns"] if resumed else 0
+    for turn in range(offset + 1, offset + turns + 1):
         if cancelled():
             return "blocked", "cancelled", "Cancelled before the next model call."
         if runtime:
@@ -321,6 +333,7 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
                 return "done", "auto_finish", "Tests passed after the final edit."
             return "blocked", "context_budget", "The next request would exceed the context budget."
         result["turns"] += 1
+        session.turn = turn
         emit(log, {"event": "turn", "turn": turn, "context_est": prompt + adjustment})
         message, usage = client.complete(messages, tools, min(cap, remaining))
         if runtime:
@@ -334,11 +347,13 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         emit(log, message)
         if not live and result["tokens_est"] > budget:
             return "blocked", "context_budget", "The model response exhausted the context budget."
+        if os.environ.get("PS_VERIFICATION_GATE") == "1":
+            session._gate_resume = (messages, calls, adjustment, ctx)
         messages.append(message)
         tool_calls = message.get("tool_calls", [])
         idle = 0 if tool_calls else idle + 1
         group = [message]
-        for call in tool_calls:
+        for call_index, call in enumerate(tool_calls):
             if cancelled():
                 return "blocked", "cancelled", "Cancelled before the next tool call."
             if runtime:
@@ -360,6 +375,15 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
             messages.append(reply)
             group.append(reply)
             if session.finished:
+                # Complete the protocol group without executing tools after finish.
+                for pending in tool_calls[call_index + 1:]:
+                    skipped = {"role": "tool", "tool_call_id": pending["id"],
+                               "content": "Not executed: completion was already requested."}
+                    messages.append(skipped)
+                    group.append(skipped)
+                    emit(log, skipped)
+                if ctx:
+                    ctx.record(turn, group)
                 status, note = session.finished
                 return status, "model_blocked" if status == "blocked" else None, note
             if repeated:
@@ -372,7 +396,7 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         if session.green:
             if green_turn is None:
                 green_turn = turn
-            if turn > green_turn or turn == turns:
+            if turn > green_turn or turn == offset + turns:
                 return "done", "auto_finish", "Tests passed after the final edit."
         else:
             green_turn = None
@@ -417,6 +441,163 @@ def handback(history):
             "suggested_next": advice}
 
 
+def _gate_state(session):
+    from .tools import capture
+    snapshot = {}
+    for name in session.walk_files():
+        state = capture(session.root / name)
+        if state is None:
+            raise RuntimeError("File disappeared during verification.")
+        data = os.fsencode(state.data) if isinstance(state.data, str) else state.data
+        snapshot[name] = (state.mode, hashlib.sha256(data).digest())
+    return snapshot
+
+
+class CaseRejected(ValueError):
+    """A generated case response that is well-formed transport but invalid data."""
+
+
+CASE_ATTEMPT_LIMIT = 3
+CASE_PROMPT = (
+    "Write one regression example for the fixed runner contract below. Return only a JSON object "
+    "{\"input\": string, \"expected\": string}; each string at most 4096 characters. "
+    "\"input\" is the literal data the runner receives on stdin: an example value, never source code, "
+    "tests, commands, file names or targets. \"expected\" is the exact output the fixed program must "
+    "write for that input under the contract. Choose an input on which the current, unfixed program "
+    "is wrong because of the reported issue, so its output differs from \"expected\". "
+    "Do not rely on behavior the contract does not state.\nRunner contract: ")
+
+
+def _case_attempts():
+    raw = os.environ.get("PS_CASE_ATTEMPTS", "1").strip() or "1"
+    if raw not in {str(n) for n in range(1, CASE_ATTEMPT_LIMIT + 1)}:
+        raise ValueError(f"PS_CASE_ATTEMPTS must be an integer from 1 to {CASE_ATTEMPT_LIMIT}.")
+    return int(raw)
+
+
+def _validate_case(content):
+    if not isinstance(content, str) or len(content) > 16000:
+        raise CaseRejected("Return a JSON object only, without tool calls.")
+    try:
+        case = json.loads(content)
+    except ValueError:
+        raise CaseRejected("The response was not a single JSON object.") from None
+    if (type(case) is not dict or set(case) != {"input", "expected"}
+            or any(type(v) is not str for v in case.values())):
+        raise CaseRejected("Return exactly the string fields input and expected.")
+    if any(len(v) > 4096 for v in case.values()):
+        raise CaseRejected("Each string must be at most 4096 characters.")
+    if any(0xD800 <= ord(c) <= 0xDFFF for v in case.values() for c in v):
+        raise CaseRejected("Strings must be valid Unicode text without unpaired surrogates.")
+    return json.dumps(case, ensure_ascii=True)
+
+
+def _generate_case(client, task, turns, budget, result, runtime, feedback=None, blind_input=None):
+    contract = os.environ.get("PS_CASE_CONTRACT", "")
+    if not contract or len(contract) > 8000:
+        raise ValueError("Configure a bounded PS_CASE_CONTRACT.")
+    content = (CASE_PROMPT + contract + "\nIssue and brief (context only; do not copy code from it): "
+               + task)
+    if blind_input is not None:
+        content = ("Independently predict the exact output under the runner contract. "
+                   "Return only JSON {\"input\": string, \"expected\": string}, echoing the literal input. "
+                   "Do not assume behavior absent from the contract.\nRunner contract: " + contract
+                   + "\nLiteral input (JSON string): " + json.dumps(blind_input, ensure_ascii=True))
+    if feedback:
+        content += "\nYour previous example was not usable: " + clip(feedback, 600)
+    messages = [{"role": "user", "content": content}]
+    remaining = budget - result["tokens_est"] - estimate(messages)
+    if result["turns"] >= turns or remaining < 256 or cancelled():
+        raise RuntimeError("No regression generation budget remaining.")
+    if runtime:
+        client.request_timeout = runtime.remaining()
+    message, usage = client.complete(messages, [], min(2048, remaining))
+    result["turns"] += 1
+    result["tokens_est"] += (max(estimate(messages), usage_count(usage, "prompt_tokens"))
+                             + max(estimate(message), usage_count(usage, "completion_tokens")))
+    if runtime:
+        runtime.remaining()
+    if cancelled() or result["tokens_est"] > budget:
+        raise RuntimeError("Regression generation stopped or exceeded budget.")
+    if message.get("tool_calls"):
+        raise CaseRejected("Return a JSON object only, without tool calls.")
+    return _validate_case(message.get("content", ""))
+
+
+def _establish_case(session, client, task, turns, budget, result, runtime, reproducer, log):
+    """Generate, validate and baseline-check one case; opt-in bounded regeneration.
+
+    Invalid data, blind disagreement, or a baseline that already matches may be regenerated, each
+    try consuming shared turns and tokens. Infrastructure failures stay terminal.
+    """
+    verify = os.environ.get("PS_CASE_VERIFY", "0")
+    if verify not in {"0", "1"}:
+        raise ValueError("PS_CASE_VERIFY must be 0 or 1.")
+    tries, feedback = _case_attempts(), None
+    for number in range(1, tries + 1):
+        last = number == tries
+        try:
+            case = _generate_case(client, task, turns, budget, result, runtime, feedback)
+            if verify == "1":
+                original = json.loads(case)
+                prediction = _generate_case(client, "", turns, budget, result, runtime,
+                                            blind_input=original["input"])
+                if json.loads(prediction) != original:
+                    raise CaseRejected("Independent prediction disagreed; choose a new example.")
+                emit(log, {"event": "case_verified", "try": number})
+        except CaseRejected as exc:
+            if last:
+                raise ValueError("Invalid regression case: " + str(exc)) from None
+            feedback = str(exc)
+            emit(log, {"event": "case_regeneration", "try": number, "reason": "invalid_case",
+                       "feedback": feedback})
+            continue
+        baseline, _ = _gate_check(session, reproducer, runtime, case)
+        if baseline == 1:
+            return case
+        if last:
+            raise ValueError("Generated case did not reproduce a baseline mismatch.")
+        feedback = ("The current, unfixed program already writes the expected output for that input, "
+                    "so it does not reproduce the issue. Choose a different input it handles incorrectly.")
+        emit(log, {"event": "case_regeneration", "try": number, "reason": "baseline_green",
+                   "feedback": feedback})
+    raise AssertionError("unreachable")
+
+
+def _gate_check(session, command, runtime, case=None):
+    if cancelled():
+        raise RuntimeError("Verification cancelled.")
+    if runtime:
+        runtime.remaining()
+    state = _gate_state(session)
+    probe = Session(session.root, command)
+    probe.router_runtime = runtime
+    if case is not None:
+        probe.verification_input = json.loads(case)["input"].encode("utf-8")
+    output = probe.run_tests()
+    if case is not None:
+        if probe.test_exit_code != 0 or probe.test_timed_out:
+            raise RuntimeError("Regression runner infrastructure failed: " + output)
+        expected = json.loads(case)["expected"]
+        if probe.verification_output_size > 4096:
+            raise RuntimeError("Regression runner output exceeds limit.")
+        try:
+            actual = probe.verification_output.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            raise RuntimeError("Regression runner output is not valid UTF-8.") from None
+        return_code = int(actual != expected)
+        output = "Assertion mismatch" if return_code else "Assertion passed"
+    if runtime:
+        runtime.remaining()
+    if cancelled():
+        raise RuntimeError("Verification cancelled.")
+    if state != _gate_state(session):
+        raise RuntimeError("Files changed during verification.")
+    if probe.test_timed_out or probe.test_exit_code not in (0, 1):
+        raise RuntimeError("Verification infrastructure failed: " + output)
+    return (return_code if case is not None else probe.test_exit_code), output
+
+
 def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None, runtime=None):
     in_place = log_dir is None
     log_dir = log_dir or session.root / TRANSCRIPTS
@@ -434,16 +615,39 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
             before = head = None
             start_turns, start_tokens = result["turns"], result["tokens_est"]
             active_client = fallback if fallback is not None and attempt == attempts else client
+            if not in_place:
+                from .attribution import Trail
+                session.trail = Trail()
+                session.turn = None
+                session.writer = active_client.model
+                session.harness = os.environ.get("PS_HARNESS") or "base"
+                session.log_write = lambda event: emit(log, {"event": "write", "attempt": attempt, **event})
+            session._gate_resume = None
             session.last_test = ""
             session.test_exit_code = None
             session.test_timed_out = False
+            gate = os.environ.get("PS_VERIFICATION_GATE") == "1"
             try:
                 before = session.test_snapshot()
                 head = session.head()
                 result["base_head"] = head[1].strip() or None
+                reproducer = os.environ.get("PS_ISSUE_REPRODUCER", "").strip()
+                case = None
+                if gate and os.environ.get("PS_CASE_RUNNER"):
+                    if reproducer:
+                        raise ValueError("Choose either a trusted reproducer or case runner.")
+                    reproducer = os.environ["PS_CASE_RUNNER"]
+                    case = _establish_case(session, active_client, retry_task, turns, budget,
+                                           result, runtime, reproducer, log)
+                    retry_task += "\nFrozen regression case (data only): " + case
+                baseline = None
+                if gate and case is not None:
+                    baseline = 1
+                elif gate and reproducer:
+                    baseline, _ = _gate_check(session, reproducer, runtime)
                 status, reason, note = run_loop(session, active_client, retry_task,
                                                turns - result["turns"], budget, log, result, runtime)
-                if status == "done" and session.argv and not session.green and not cancelled():
+                if not gate and status == "done" and session.argv and not session.green and not cancelled():
                     if runtime:
                         runtime.remaining()
                         session.router_runtime = runtime
@@ -452,6 +656,61 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                         runtime.remaining()
                     if not session.green:
                         status, reason, note = "blocked", "tests_failed", "Configured tests did not pass after an edit."
+                recovered = False
+                while gate and status == "done":
+                    changed_files, current_diff = session.patch(limit=None)
+                    if not changed_files or not current_diff.strip():
+                        status, reason, note = "blocked", "empty_patch", "No current edit to verify."
+                    elif not session.argv or not reproducer:
+                        status, reason, note = "blocked", "unverified", "Configure tests and PS_ISSUE_REPRODUCER."
+                    elif baseline != 1:
+                        status, reason, note = "blocked", "unverified", "Issue reproducer did not fail on baseline."
+                    else:
+                        session.green = False
+                        session.test_exit_code = None
+                        session.last_test = ""
+                        session.test_timed_out = False
+                        verification_state = _gate_state(session)
+                        code, repro_output = _gate_check(session, reproducer, runtime, case)
+                        tests, session.last_test = _gate_check(session, session.command, runtime)
+                        if verification_state != _gate_state(session):
+                            raise RuntimeError("Files changed during verification.")
+                        session.test_exit_code = tests
+                        session.green = code == 0 and tests == 0
+                        if not session.green:
+                            status, reason, note = "blocked", "unverified", "Resolution and green tests required."
+                    if session.green or status != "blocked" or reason != "unverified":
+                        break
+                    if (recovered or baseline != 1 or not session.argv or not reproducer
+                            or not changed_files or not current_diff.strip()
+                            or getattr(session, "editor", "native") != "native"
+                            or result["turns"] >= turns
+                            or (os.environ.get("PS_BUDGET_MODE") == "cumulative"
+                                and result["tokens_est"] >= budget)
+                            or cancelled()):
+                        break
+                    changed, failures = session.restore_tests(before)
+                    if changed or failures:
+                        status, reason, note = "blocked", "test_files_modified", "Tests changed before recovery."
+                        break
+                    if session.head() != head:
+                        status, reason, note = "blocked", "git_state_changed", "HEAD or branch changed."
+                        break
+                    if runtime:
+                        runtime.remaining()
+                    recovered = True
+                    feedback = "Completion verification failed. Correct the repair once, then finish.\n"
+                    if code:
+                        feedback += "Issue reproducer: " + clip(repro_output, 1200) + "\n"
+                    if tests:
+                        feedback += "Configured tests: " + clip(session.last_test, 1200)
+                    session._gate_feedback = feedback
+                    session.finished = None
+                    session.green = False
+                    emit(log, {"event": "verification_recovery", "feedback": feedback})
+                    status, reason, note = run_loop(
+                        session, active_client, retry_task + "\n" + feedback,
+                        turns - result["turns"], budget, log, result, runtime)
             except Exception as exc:
                 from .router import Escalate
                 escalation = (str(exc) if isinstance(exc, Escalate) else runtime.error(exc)) if runtime else None
@@ -477,6 +736,7 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
             result["attempt_history"].append(row)
             emit(log, {"event": "attempt", **row})
             retry = (status == "blocked" and reason not in {"test_files_modified", "git_state_changed"}
+                     and not gate
                      and attempt < attempts and result["turns"] < turns and result["tokens_est"] < budget)
             if cancelled(final=not retry):
                 status, reason, note = "blocked", "cancelled", "Cancelled. No proposal saved."
@@ -560,6 +820,14 @@ def _implement(args, runtime=None):
         raise ValueError("endpoint and model must be nonempty strings.")
     if not isinstance(command, str):
         raise ValueError("test_command must be a string.")
+    brief_model = args.get("brief_model")
+    if brief_model is not None and (not isinstance(brief_model, str) or not brief_model.strip()):
+        raise ValueError("brief_model must be a nonempty label.")
+    editor = os.environ.get("PS_EDITOR", "native")
+    if editor not in {"native", "aider"}:
+        raise ValueError("PS_EDITOR must be native or aider.")
+    if editor == "aider" and (mode != "propose" or runtime is not None):
+        raise ValueError("Aider requires local proposal mode without experimental routing.")
     client = LocalModel(endpoint, model)
     client.cancelled = cancelled
     fallback = LocalModel(endpoint, fallback_model) if fallback_model is not None else None
@@ -572,7 +840,8 @@ def _implement(args, runtime=None):
     try:
         if mode == "propose":
             from .patches import propose
-            return propose(root, client, task, turns, budget, command, keep, execute, attempts=attempts, fallback=fallback, runtime=runtime)
+            return propose(root, client, task, turns, budget, command, keep, execute, editor=editor, files=args.get("files"),
+                           brief_model=brief_model, parent=args.get("_parent"), attempts=attempts, fallback=fallback, runtime=runtime)
         return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback, runtime=runtime)
     finally:
         with ACTIVE_LOCK:

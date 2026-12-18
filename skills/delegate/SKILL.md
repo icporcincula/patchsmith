@@ -9,6 +9,8 @@ Use implement_task for a focused implementation change with a known test command
 
 Identify the checkout, implementation file hints, failing test name, and observable acceptance condition. The user configures the test command for this checkout through `PS_TEST_COMMAND`. Tests are read-only to the local loop.
 
+Check task_preflight for the editor. For Aider, pass files as an explicit list of existing implementation paths relative to the checkout. Include brief_model only when its identity is known. Use blame with the returned patch_path to inspect the model, turns, verification and revision parent.
+
 Use the default proposal mode for review. Omit model and endpoint arguments so the plugin uses the configured PS_MODEL and PS_ENDPOINT; never guess an address or switch to a hosted provider. Existing defaults also supply turn and token budgets. Use attempts only when a fresh context may help; attempts share one total budget.
 
 Example task: "Fix normalize_name in names.py. test_names.py::test_spaces currently fails. Collapse repeated spaces and trim the ends; preserve letter case. Acceptance: the configured test suite passes. Do not edit tests."

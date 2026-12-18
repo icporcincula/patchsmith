@@ -32,12 +32,20 @@ async def list_tools():
             "type": "object",
             "properties": {
                 "task": {"type": "string", "minLength": 1},
+                "brief_model": {"type": "string", "minLength": 1, "description": "Known brief author/model label. Omit if unknown."},
+                "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                          "description": "Required for Aider. Existing editable source paths relative to workdir."},
                 "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."},
                 "workdir": {"type": "string", "description": "Absolute path to the project checkout."},
             },
             "required": ["task", "workdir"],
             "additionalProperties": False,
         },
+    ), Tool(
+        name="blame",
+        description="Read verified proposal metadata, file writes, hunk turns and brief references.",
+        inputSchema={"type": "object", "properties": {"patch_path": {"type": "string"}},
+                     "required": ["patch_path"], "additionalProperties": False},
     ), Tool(
         name="recent_runs",
         description="Read the last five local Patchsmith run summaries and estimated token total.",
@@ -62,7 +70,10 @@ async def list_tools():
         description="Queue one proposal-only coding task and return a job ID for polling.",
         inputSchema={"type": "object", "properties": {
             "task": {"type": "string", "minLength": 1},
-                "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."}, "workdir": {"type": "string"}},
+            "brief_model": {"type": "string", "minLength": 1, "description": "Known brief author/model label. Omit if unknown."},
+            "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                      "description": "Required for Aider. Existing editable source paths relative to workdir."},
+            "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."}, "workdir": {"type": "string"}},
             "required": ["task", "workdir"], "additionalProperties": False},
     ), Tool(
         name="task_status",
@@ -80,6 +91,8 @@ async def list_tools():
         inputSchema={"type": "object", "properties": {
             "task": {"type": "string", "minLength": 1},
             "workdir": {"type": "string"},
+            "files": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "brief_model": {"type": "string", "minLength": 1},
             "models": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
             "required": ["task", "workdir", "models"], "additionalProperties": False},
     ), Tool(
@@ -122,6 +135,9 @@ async def call_tool(name, arguments):
     if name == "revise_proposal":
         from patchsmith_codex.revision import revise
         return await asyncio.to_thread(revise, arguments)
+    if name == "blame":
+        from patchsmith_codex.attribution import blame
+        return await asyncio.to_thread(blame, arguments["patch_path"])
     if name == "recent_runs":
         from patchsmith_codex.ledger import summaries
         rows, skipped = await asyncio.to_thread(summaries)
@@ -138,6 +154,8 @@ async def call_tool(name, arguments):
 
     return await asyncio.to_thread(implement, {
         "task": arguments["task"],
+        "files": arguments.get("files"),
+        "brief_model": arguments.get("brief_model"),
         "category": arguments.get("category", "unknown"),
         "workdir": arguments["workdir"],
         "mode": "propose",

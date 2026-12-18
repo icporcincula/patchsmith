@@ -24,6 +24,9 @@ SCHEMA = {
         "properties": {
             "task": {"type": "string", "description": "Precise coding task."},
             "workdir": {"type": "string", "description": "Existing working directory."},
+            "brief_model": {"type": "string", "minLength": 1, "description": "Known brief author/model label. Omit if unknown."},
+            "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                          "description": "Required for Aider. Existing editable source paths relative to workdir."},
             "category": {"type": "string", "description": "E39 measured category; unknown routes to frontier."},
             "max_turns": {"type": "integer", "minimum": 1, "maximum": 60, "default": 25},
             "context_budget_tokens": {"type": "integer", "minimum": 1, "default": 24000},
@@ -115,6 +118,8 @@ COMPARISON_SCHEMA = {
     "name": "compare_models", "description": "Run the same task through two local models sequentially in separate isolated proposals.",
     "parameters": {"type": "object", "properties": {
         "task": {"type": "string"}, "workdir": {"type": "string"},
+        "files": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "brief_model": {"type": "string", "minLength": 1},
         "models": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
         "required": ["task", "workdir", "models"], "additionalProperties": False},
 }
@@ -140,7 +145,19 @@ def _handle_router_outcome(args, **kwargs):
         return json.dumps({"status": "error", "reason": "invalid_input", "note": str(exc)})
 
 
+def _handle_blame(args, **kwargs):
+    from .attribution import blame
+    try:
+        return json.dumps(blame(args["patch_path"]))
+    except (ValueError, OSError, KeyError) as exc:
+        return json.dumps({"status": "error", "note": str(exc)})
+
+
 def register(ctx) -> None:
+    ctx.register_tool(name="blame", toolset="patchsmith", handler=_handle_blame,
+                      schema={"name": "blame", "description": "Read proposal attribution by hunk and turn.",
+                              "parameters": {"type": "object", "properties": {"patch_path": {"type": "string"}},
+                                             "required": ["patch_path"], "additionalProperties": False}})
     ctx.register_tool(name="record_router_outcome", toolset="patchsmith",
                       schema=ROUTER_OUTCOME_SCHEMA, handler=_handle_router_outcome)
     ctx.register_tool(

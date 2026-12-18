@@ -11,6 +11,8 @@
       "env_vars": [
         "PS_DATA_DIR",
         "PS_HARNESS",
+        "PS_EDITOR",
+        "PS_AIDER_PYTHON",
         "PS_ENDPOINT",
         "PS_MODEL",
         "PS_TEST_COMMAND",
@@ -20,7 +22,13 @@
         "PS_ROUTER_MODE",
         "PS_ROUTER_HTTP400_MINUTES",
         "PS_ROUTER_CLEAN_MINUTES",
-        "PS_ROUTER_RAM_FLOOR_BYTES"
+        "PS_ROUTER_RAM_FLOOR_BYTES",
+        "PS_VERIFICATION_GATE",
+        "PS_ISSUE_REPRODUCER",
+        "PS_CASE_RUNNER",
+        "PS_CASE_CONTRACT",
+        "PS_CASE_VERIFY",
+        "PS_CASE_ATTEMPTS"
       ]
     }
   }

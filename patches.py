@@ -101,7 +101,8 @@ def unchanged(source, record):
             raise Refused("files_changed", "A proposed file or its index entry changed: " + name)
 
 
-def propose(root, client, task, turns, budget, command, keep, execute, **options):
+def propose(root, client, task, turns, budget, command, keep, execute, editor="native", files=None,
+            brief_model=None, parent=None, **options):
     storage = ARTIFACT_ROOT.resolve()
     if storage.is_relative_to(root):
         raise Jail("Choose a workdir outside the proposal storage directory.")
@@ -114,6 +115,10 @@ def propose(root, client, task, turns, budget, command, keep, execute, **options
     result = None
     with isolated_checkout(source, directory) as sandbox:
         session = Session(sandbox, command)
+        session.editor = editor
+        session.targets = files
+        if editor == "aider":
+            record["targets"] = files
         result = execute(session, client, task, turns, budget, keep, log_dir=directory, **options)
         result.update(patch_path=None, patch_sha256=None, base_head=head[1].strip() or None, applied=False)
         if result["status"] == "done" and result["files_changed"]:
@@ -129,6 +134,9 @@ def propose(root, client, task, turns, budget, command, keep, execute, **options
             source.git("apply", "--check", "--whitespace=nowarn", input_data=payload)
             record["sha256"] = hashlib.sha256(payload).hexdigest()
             record["base_head"] = result["base_head"]
+            from .attribution import describe
+            record["attribution"] = describe(session, client, task, result, names, brief_model, parent)
+            result["attribution"] = {k: v for k, v in record["attribution"].items() if k not in {"writes", "hunks"}}
             (directory / "patch.diff").write_bytes(payload)
             (directory / "manifest.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
             result.update(patch_path=str(directory / "patch.diff"), patch_sha256=record["sha256"])

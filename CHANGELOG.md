@@ -2,7 +2,33 @@
 
 ## Current
 
+2026-12-19 ? Claude defaults to the native editor. Claude and Codex forward both case controls. Editors stop when case generation or prediction uses the final turn.
+
+Stage 1 adds opt-in blind expectation agreement via `PS_CASE_VERIFY=1`; v5 defaults remain unchanged.
+
+Opt-in model-generated string regression cases use an owner-configured fixed runner before edits and during final verification.
+
+The opt-in [verification gate](docs/verification-gate.md) supports one bounded native correction before final verification.
+
+The source branch now supports [optional Aider editing and proposal attribution](docs/EDITORS.md). Native editing remains the local default.
+
 [v0.4.0-alpha.1](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.1) pins the experimental source at `e28bfd5`. Host handoff remains the default. See [the execution modes](docs/ROUTER.md).
+
+## 2026-12-18 - Unreleased generated-case fixes from the pilot audit
+
+The case prompt now asks for a literal stdin value and its exact output, not source code or tests. Unpaired surrogates are rejected before any runner call. Opt-in `PS_CASE_ATTEMPTS` (1 to 3, default 1, unchanged behavior) allows bounded regeneration of an invalid or already-green case. Each attempt uses shared turns and tokens. Runner infrastructure failures stay terminal. Case runs compare stdout only, and invalid UTF-8 output is reported as an infrastructure error. Offline tests cover each path.
+
+## 2026-12-18 - Unreleased declarative regression cases
+
+Generate one bounded input/expected-output case before editing; require baseline mismatch and exact final output plus the suite. Runner failures remain infrastructure errors. Shared budgets and correction reuse the frozen case.
+
+## 2026-12-18 - Unreleased verification recovery
+
+Retain the native conversation and shared budgets for one correction after actionable completion-check failures. Invalid evidence and safety or infrastructure failures stop without recovery. Offline scripted coverage includes both completion paths and budget exhaustion.
+
+## 2026-12-15 - Unreleased proposal tools
+
+Added the Aider whole-file adapter, editor preflight and a read-only `blame` view with brief identity, write turns, verification and revision lineage. Older proposals still load.
 
 ## 2026-12-15 - First experimental source release
 
@@ -50,3 +76,13 @@ report whether tests actually ran and passed.
 - Defaulted coding tasks to proposal mode and preserved explicit direct apply for benchmarks and callers that need it.
 - Protected additional Python, Go, and JavaScript/TypeScript test files and conventional test directories.
 - Added offline CI and pre-commit checks, documented publishing, and replaced the placeholder GitHub install command.
+
+## 2026-12-18 - Native finish history repair
+
+Record explicit-finish context groups and answer trailing tool calls as skipped before recovery. Added offline coverage for protocol completeness and prevention of edits after finish.
+
+## 2026-12-19
+
+- Added opt-in `PS_CASE_VERIFY=1` blind expectation agreement before generated
+  cases may reach the runner, with bounded regeneration and shared budgets.
+  Defaults remain unchanged; stage 1 has no benchmark, merge or release.

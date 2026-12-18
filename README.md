@@ -6,6 +6,10 @@ Ask Codex, Claude Code or Hermes for a small fix. A local model edits an isolate
 
 [![19-second Codex replay. Qwen4 on Basalt fixes a parser that dropped zero, then revises the diff without touching the original checkout.](docs/codex-replay.gif)](docs/CODEX-DEMO.md)
 
+**On this branch** [Choose the Aider editor or trace a change with `blame`](docs/EDITORS.md). Both features are newer than the tagged alpha.
+
+The opt-in [completion verification gate](docs/verification-gate.md) allows one bounded native correction using failed-check feedback.
+
 **Local execution is opt-in.** Set `PS_ROUTER_MODE=local` before starting your host. Otherwise the host keeps the task and Patchsmith makes no model call. Patchsmith never selects a hosted fallback. Only use trusted projects and test commands. Checkout isolation does not sandbox test code.
 
 **How does it compare with Aider?** Aider with test feedback passed all 30 harder attempts in our earlier experiment. Patchsmith passed 47 of 50. [Recompute the results](docs/AIDER.md) from the archived rows. That experiment used a different model from the replay.
@@ -56,7 +60,7 @@ Use `compare_models(task, workdir, models=["model-a", "model-b"])` to run the sa
 
 ### Claude Code
 
-Same MCP server and tools as Codex (`implement_task`, `queue_task`, `task_status`, `cancel_task`, `task_preflight`, `revise_proposal`, `compare_models`, `recent_runs`, `inspect_hardware`), plus the `patchsmith:delegate` and `patchsmith:hardware` skills. Install the server dependency, then add this checkout as a marketplace:
+Same MCP server and tools as Codex (`implement_task`, `queue_task`, `task_status`, `cancel_task`, `task_preflight`, `revise_proposal`, `blame`, `compare_models`, `recent_runs`, `inspect_hardware`), plus the `patchsmith:delegate` and `patchsmith:hardware` skills. Install the server dependency, then add this checkout as a marketplace:
 
 ```sh
 python -m pip install -r requirements-codex.txt
@@ -253,3 +257,20 @@ Same qwen3.5:9b model digest, quantization, loaded context, local Ollama 0.17.6 
 The candidate failed the keep rule because fixture success decreased. It is preserved as an experiment, outside the active runtime. No performance improvement is claimed.
 
 See [comparison](eval/phase5-comparison.table.md), [protocol](eval/phase5-protocol.json), and the before/after results and transcripts in eval/. Public evidence omits disposable Git base identifiers, transient transcript paths and incidental start/check/residency-expiry timestamps. Relative links to the released transcripts remain in the result files. Every run, failure, outcome and numeric measurement is retained. Untouched originals and candidate source are preserved privately at C:/tmp/patchsmith-phase5-originals/experiment. The saved candidate patch reproduces all measured source hashes in a fresh baseline clone.
+
+Opt-in [generated regression cases](docs/verification-gate.md#generated-declarative-cases-2026-12-18) verify repairs with an owner-configured string runner.
+
+### Independent generated expectations (stage 1)
+
+`PS_CASE_VERIFY=1` opts into a separate blind prediction before baseline execution.
+Default `0` preserves v5 behavior; other values fail validation. The predictor uses
+only `PS_CASE_CONTRACT` and the literal input in a fresh, tool-free request to the
+same configured client. It receives no generation answer, task/brief, conversation,
+candidate code, or owner answer. Exact input and expected-output agreement is
+required. `PS_CASE_ATTEMPTS` (1–3, default 1) bounds regeneration on disagreement
+or invalid predictions. Request/runtime failures remain terminal. Both requests
+consume the existing shared turn, token and runtime budgets.
+
+This checks consistency, not correctness: the same model can repeat a mistaken
+interpretation, and the operator must keep the contract free of answer leakage.
+No independent model or external oracle is claimed. No benchmark was run.
