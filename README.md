@@ -257,3 +257,5 @@ Same qwen3.5:9b model digest, quantization, loaded context, local Ollama 0.17.6 
 The candidate failed the keep rule because fixture success decreased. It is preserved as an experiment, outside the active runtime. No performance improvement is claimed.
 
 See [comparison](eval/phase5-comparison.table.md), [protocol](eval/phase5-protocol.json), and the before/after results and transcripts in eval/. Public evidence omits disposable Git base identifiers, transient transcript paths and incidental start/check/residency-expiry timestamps. Relative links to the released transcripts remain in the result files. Every run, failure, outcome and numeric measurement is retained. Untouched originals and candidate source are preserved privately at C:/tmp/patchsmith-phase5-originals/experiment. The saved candidate patch reproduces all measured source hashes in a fresh baseline clone.
+
+Opt-in [generated regression cases](docs/verification-gate.md#generated-declarative-cases-2026-12-18) verify repairs with an owner-configured string runner.

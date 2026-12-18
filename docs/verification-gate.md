@@ -27,3 +27,20 @@ A native-editor completion with valid failing baseline evidence and exit-1 check
 The baseline is measured once, rather than replayed by temporarily undoing edits. This avoids extra workspace mutation; trusted commands and baseline specificity remain caller responsibilities. Test restoration and final HEAD checks still apply. Gate-disabled behavior is unchanged.
 
 Explicit finish records its complete native tool group before recovery. Any additional calls in that response receive a skipped result and are not executed, preserving valid tool-call history on resume.
+
+## Generated declarative cases (2026-12-18)
+
+Opt in with `PS_VERIFICATION_GATE=1`, `PS_CASE_RUNNER`, `PS_CASE_CONTRACT`, and the usual `PS_TEST_COMMAND`. Leave `PS_ISSUE_REPRODUCER` unset. The owner configures a fixed command and describes its input/output contract. Before any edits, one model request produces exactly `{"input": string, "expected": string}` (4096 characters each). That request consumes one shared turn and tokens. Invalid responses stop the attempt. The exact serialized case stays in orchestrator memory outside the checkout and is reused after edits and correction.
+
+The runner receives UTF-8 input on stdin, must exit zero, and must write only its result on stdout, without diagnostics or extra newlines. Patchsmith compares exact UTF-8 output against expected. Nonzero exits, timeouts, invalid UTF-8 and output over 4096 bytes are infrastructure failures. Baseline must produce a genuine comparison mismatch; final output must match on a nonempty patch and the configured suite must pass. Existing restoration, HEAD and rollback guards apply.
+
+Working example for a project with `app.py` exposing `normalize(text)`:
+
+```powershell
+$env:PS_VERIFICATION_GATE = "1"
+$env:PS_CASE_RUNNER = 'python -B -c "import app,sys; sys.stdout.write(app.normalize(sys.stdin.read()))"'
+$env:PS_CASE_CONTRACT = 'Input is plain text. Output is lowercase text with surrounding whitespace removed, without an added newline. Exercise the reported normalization defect.'
+$env:PS_TEST_COMMAND = 'python -B -m pytest -p no:cacheprovider tests'
+```
+
+This first scope supports one string case, not generated programs, shell snippets, selectors or executable tests. The runner is trusted owner configuration: it must treat input as data and expose only the intended operation. It runs project code and is not a sandbox. Generated expectations can be wrong; review the contract and patch. No coverage or semantic correctness guarantee follows from a passing case. Output capture uses the existing temporary-file test machinery; output is validated after process exit rather than enforcing a disk quota. Case evidence is retained in memory only for this attempt, not persisted for later reproduction. Default v5 and the trusted reproducer path are unchanged.

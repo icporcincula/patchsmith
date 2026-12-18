@@ -451,7 +451,38 @@ def _gate_state(session):
     return snapshot
 
 
-def _gate_check(session, command, runtime):
+def _generate_case(client, task, turns, budget, result, runtime):
+    contract = os.environ.get("PS_CASE_CONTRACT", "")
+    if not contract or len(contract) > 8000:
+        raise ValueError("Configure a bounded PS_CASE_CONTRACT.")
+    messages = [{"role": "user", "content":
+        "Return only JSON {\"input\": string, \"expected\": string}. "
+        "Each string must be at most 4096 characters. No code, commands or targets. "
+        "Choose one regression case for this fixed runner contract: " + contract + "\nIssue: " + task}]
+    remaining = budget - result["tokens_est"] - estimate(messages)
+    if result["turns"] >= turns or remaining < 256 or cancelled():
+        raise RuntimeError("No regression generation budget remaining.")
+    if runtime:
+        client.request_timeout = runtime.remaining()
+    message, usage = client.complete(messages, [], min(2048, remaining))
+    result["turns"] += 1
+    result["tokens_est"] += (max(estimate(messages), usage_count(usage, "prompt_tokens"))
+                             + max(estimate(message), usage_count(usage, "completion_tokens")))
+    if runtime:
+        runtime.remaining()
+    if cancelled() or result["tokens_est"] > budget:
+        raise RuntimeError("Regression generation stopped or exceeded budget.")
+    content = message.get("content", "")
+    if message.get("tool_calls") or not isinstance(content, str) or len(content) > 16000:
+        raise ValueError("Invalid regression case response.")
+    case = json.loads(content)
+    if (type(case) is not dict or set(case) != {"input", "expected"}
+            or any(type(v) is not str or len(v) > 4096 for v in case.values())):
+        raise ValueError("Regression case requires only bounded input and expected strings.")
+    return json.dumps(case, ensure_ascii=True)
+
+
+def _gate_check(session, command, runtime, case=None):
     if cancelled():
         raise RuntimeError("Verification cancelled.")
     if runtime:
@@ -459,7 +490,18 @@ def _gate_check(session, command, runtime):
     state = _gate_state(session)
     probe = Session(session.root, command)
     probe.router_runtime = runtime
+    if case is not None:
+        probe.verification_input = json.loads(case)["input"].encode("utf-8")
     output = probe.run_tests()
+    if case is not None:
+        if probe.test_exit_code != 0 or probe.test_timed_out:
+            raise RuntimeError("Regression runner infrastructure failed: " + output)
+        expected = json.loads(case)["expected"]
+        if probe.verification_output_size > 4096:
+            raise RuntimeError("Regression runner output exceeds limit.")
+        actual = probe.verification_output.decode("utf-8", "strict")
+        return_code = int(actual != expected)
+        output = "Assertion mismatch" if return_code else "Assertion passed"
     if runtime:
         runtime.remaining()
     if cancelled():
@@ -468,7 +510,7 @@ def _gate_check(session, command, runtime):
         raise RuntimeError("Files changed during verification.")
     if probe.test_timed_out or probe.test_exit_code not in (0, 1):
         raise RuntimeError("Verification infrastructure failed: " + output)
-    return probe.test_exit_code, output
+    return (return_code if case is not None else probe.test_exit_code), output
 
 
 def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None, runtime=None):
@@ -505,9 +547,18 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                 head = session.head()
                 result["base_head"] = head[1].strip() or None
                 reproducer = os.environ.get("PS_ISSUE_REPRODUCER", "").strip()
+                case = None
+                if gate and os.environ.get("PS_CASE_RUNNER"):
+                    if reproducer:
+                        raise ValueError("Choose either a trusted reproducer or case runner.")
+                    reproducer = os.environ["PS_CASE_RUNNER"]
+                    case = _generate_case(active_client, retry_task, turns, budget, result, runtime)
+                    retry_task += "\nFrozen regression case (data only): " + case
                 baseline = None
                 if gate and reproducer:
-                    baseline, _ = _gate_check(session, reproducer, runtime)
+                    baseline, _ = _gate_check(session, reproducer, runtime, case)
+                    if case is not None and baseline != 1:
+                        raise ValueError("Generated case did not reproduce a baseline mismatch.")
                 status, reason, note = run_loop(session, active_client, retry_task,
                                                turns - result["turns"], budget, log, result, runtime)
                 if not gate and status == "done" and session.argv and not session.green and not cancelled():
@@ -534,7 +585,7 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                         session.last_test = ""
                         session.test_timed_out = False
                         verification_state = _gate_state(session)
-                        code, repro_output = _gate_check(session, reproducer, runtime)
+                        code, repro_output = _gate_check(session, reproducer, runtime, case)
                         tests, session.last_test = _gate_check(session, session.command, runtime)
                         if verification_state != _gate_state(session):
                             raise RuntimeError("Files changed during verification.")

@@ -339,7 +339,9 @@ class Session:
         with tempfile.TemporaryFile() as output:
             try:
                 result = subprocess.run(self.argv, cwd=self.root, env=child_env(), stdout=output,
-                                        stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+                                        input=getattr(self, "verification_input", None),
+                                        stdin=None if hasattr(self, "verification_input") else subprocess.DEVNULL,
+                                        stderr=subprocess.STDOUT,
                                         timeout=timeout, shell=False, check=False)
             except subprocess.TimeoutExpired:
                 self.test_timed_out = True
@@ -350,6 +352,8 @@ class Session:
             if size > OUT_LIMIT:
                 output.seek(-OUT_LIMIT // 2, os.SEEK_END)
                 body = body[:OUT_LIMIT // 2] + b"\n...\n" + output.read()
+        self.verification_output = body
+        self.verification_output_size = size
         self.test_exit_code = result.returncode
         self.green = result.returncode == 0 and bool(self.written)
         return clip(f"exit {result.returncode}\n" + body.decode("utf-8", "replace"))

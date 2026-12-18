@@ -2,11 +2,17 @@
 
 ## Current
 
+Opt-in model-generated string regression cases use an owner-configured fixed runner before edits and during final verification.
+
 The opt-in [verification gate](docs/verification-gate.md) supports one bounded native correction before final verification.
 
 The source branch now supports [optional Aider editing and proposal attribution](docs/EDITORS.md). Native editing remains the local default.
 
 [v0.4.0-alpha.1](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.1) pins the experimental source at `e28bfd5`. Host handoff remains the default. See [the execution modes](docs/ROUTER.md).
+
+## 2026-12-18 - Unreleased declarative regression cases
+
+Generate one bounded input/expected-output case before editing; require baseline mismatch and exact final output plus the suite. Runner failures remain infrastructure errors. Shared budgets and correction reuse the frozen case.
 
 ## 2026-12-18 - Unreleased verification recovery
 
