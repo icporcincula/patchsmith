@@ -32,15 +32,23 @@ Explicit finish records its complete native tool group before recovery. Any addi
 
 Opt in with `PS_VERIFICATION_GATE=1`, `PS_CASE_RUNNER`, `PS_CASE_CONTRACT`, and the usual `PS_TEST_COMMAND`. Leave `PS_ISSUE_REPRODUCER` unset. The owner configures a fixed command and describes its input/output contract. Before any edits, one model request produces exactly `{"input": string, "expected": string}` (4096 characters each). That request consumes one shared turn and tokens. Invalid responses stop the attempt. The exact serialized case stays in orchestrator memory outside the checkout and is reused after edits and correction.
 
-The runner receives UTF-8 input on stdin, must exit zero, and must write only its result on stdout, without diagnostics or extra newlines. Patchsmith compares exact UTF-8 output against expected. Nonzero exits, timeouts, invalid UTF-8 and output over 4096 bytes are infrastructure failures. Baseline must produce a genuine comparison mismatch; final output must match on a nonempty patch and the configured suite must pass. Existing restoration, HEAD and rollback guards apply.
+The runner receives UTF-8 input on stdin, must exit zero, and must write only its result on stdout, without extra newlines. Stderr is captured separately for diagnostics and is never compared. Patchsmith compares exact UTF-8 output against expected. Nonzero exits, timeouts, invalid UTF-8 and output over 4096 bytes are infrastructure failures. Baseline must produce a genuine comparison mismatch; final output must match on a nonempty patch and the configured suite must pass. Existing restoration, HEAD and rollback guards apply.
 
 Working example for a project with `app.py` exposing `normalize(text)`:
 
 ```powershell
 $env:PS_VERIFICATION_GATE = "1"
-$env:PS_CASE_RUNNER = 'python -B -c "import app,sys; sys.stdout.write(app.normalize(sys.stdin.read()))"'
+$env:PS_CASE_RUNNER = 'python -B -c "import app,sys; sys.stdout.buffer.write(app.normalize(sys.stdin.buffer.read().decode(''utf-8'')).encode(''utf-8''))"'
 $env:PS_CASE_CONTRACT = 'Input is plain text. Output is lowercase text with surrounding whitespace removed, without an added newline. Exercise the reported normalization defect.'
 $env:PS_TEST_COMMAND = 'python -B -m pytest -p no:cacheprovider tests'
 ```
 
 This first scope supports one string case, not generated programs, shell snippets, selectors or executable tests. The runner is trusted owner configuration: it must treat input as data and expose only the intended operation. It runs project code and is not a sandbox. Generated expectations can be wrong; review the contract and patch. No coverage or semantic correctness guarantee follows from a passing case. Output capture uses the existing temporary-file test machinery; output is validated after process exit rather than enforcing a disk quota. Case evidence is retained in memory only for this attempt, not persisted for later reproduction. Default v5 and the trusted reproducer path are unchanged.
+
+## Case quality fixes (2026-12-18 pilot audit)
+
+An audit of the first matched pilot found three product-side causes. Three of ten generated cases put Python source in `input`. One response exceeded the 4096-character bound with no chance to restate it. One valid case already passed on the unfixed program, so it could not show the defect. The prompt now asks for the literal stdin value and its exact expected output. It also asks for an input the unfixed program gets wrong, and says not to rely on behavior the contract does not state.
+
+`PS_CASE_ATTEMPTS` (opt-in, 1 to 3, default 1) allows bounded regeneration, but only for an invalid response (malformed JSON, wrong fields, over-length strings, unpaired surrogates or tool calls) or a case whose baseline output already matches `expected`. Each try is a separate single-message request that consumes one shared turn and its tokens. Feedback states only the fixed reason for rejection. It never quotes the previous response, owner tests or expected outputs. Runner infrastructure failures, budget exhaustion and cancellation are never retried. After the last try the attempt stops, as before. Regenerations are logged as `case_regeneration` events.
+
+Windows runners must read stdin and write stdout as bytes, for example `sys.stdin.buffer` and `sys.stdout.buffer`. Text mode decodes stdin with the ANSI code page under the minimal child environment and translates newlines, so exact comparisons fail. The pilot's own Docker launcher had this defect. It is fixed in that evaluation harness, not in the product.

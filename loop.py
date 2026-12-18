@@ -451,14 +451,54 @@ def _gate_state(session):
     return snapshot
 
 
-def _generate_case(client, task, turns, budget, result, runtime):
+class CaseRejected(ValueError):
+    """A generated case response that is well-formed transport but invalid data."""
+
+
+CASE_ATTEMPT_LIMIT = 3
+CASE_PROMPT = (
+    "Write one regression example for the fixed runner contract below. Return only a JSON object "
+    "{\"input\": string, \"expected\": string}; each string at most 4096 characters. "
+    "\"input\" is the literal data the runner receives on stdin: an example value, never source code, "
+    "tests, commands, file names or targets. \"expected\" is the exact output the fixed program must "
+    "write for that input under the contract. Choose an input on which the current, unfixed program "
+    "is wrong because of the reported issue, so its output differs from \"expected\". "
+    "Do not rely on behavior the contract does not state.\nRunner contract: ")
+
+
+def _case_attempts():
+    raw = os.environ.get("PS_CASE_ATTEMPTS", "1").strip() or "1"
+    if raw not in {str(n) for n in range(1, CASE_ATTEMPT_LIMIT + 1)}:
+        raise ValueError(f"PS_CASE_ATTEMPTS must be an integer from 1 to {CASE_ATTEMPT_LIMIT}.")
+    return int(raw)
+
+
+def _validate_case(content):
+    if not isinstance(content, str) or len(content) > 16000:
+        raise CaseRejected("Return a JSON object only, without tool calls.")
+    try:
+        case = json.loads(content)
+    except ValueError:
+        raise CaseRejected("The response was not a single JSON object.") from None
+    if (type(case) is not dict or set(case) != {"input", "expected"}
+            or any(type(v) is not str for v in case.values())):
+        raise CaseRejected("Return exactly the string fields input and expected.")
+    if any(len(v) > 4096 for v in case.values()):
+        raise CaseRejected("Each string must be at most 4096 characters.")
+    if any(0xD800 <= ord(c) <= 0xDFFF for v in case.values() for c in v):
+        raise CaseRejected("Strings must be valid Unicode text without unpaired surrogates.")
+    return json.dumps(case, ensure_ascii=True)
+
+
+def _generate_case(client, task, turns, budget, result, runtime, feedback=None):
     contract = os.environ.get("PS_CASE_CONTRACT", "")
     if not contract or len(contract) > 8000:
         raise ValueError("Configure a bounded PS_CASE_CONTRACT.")
-    messages = [{"role": "user", "content":
-        "Return only JSON {\"input\": string, \"expected\": string}. "
-        "Each string must be at most 4096 characters. No code, commands or targets. "
-        "Choose one regression case for this fixed runner contract: " + contract + "\nIssue: " + task}]
+    content = (CASE_PROMPT + contract + "\nIssue and brief (context only; do not copy code from it): "
+               + task)
+    if feedback:
+        content += "\nYour previous example was not usable: " + clip(feedback, 600)
+    messages = [{"role": "user", "content": content}]
     remaining = budget - result["tokens_est"] - estimate(messages)
     if result["turns"] >= turns or remaining < 256 or cancelled():
         raise RuntimeError("No regression generation budget remaining.")
@@ -472,14 +512,39 @@ def _generate_case(client, task, turns, budget, result, runtime):
         runtime.remaining()
     if cancelled() or result["tokens_est"] > budget:
         raise RuntimeError("Regression generation stopped or exceeded budget.")
-    content = message.get("content", "")
-    if message.get("tool_calls") or not isinstance(content, str) or len(content) > 16000:
-        raise ValueError("Invalid regression case response.")
-    case = json.loads(content)
-    if (type(case) is not dict or set(case) != {"input", "expected"}
-            or any(type(v) is not str or len(v) > 4096 for v in case.values())):
-        raise ValueError("Regression case requires only bounded input and expected strings.")
-    return json.dumps(case, ensure_ascii=True)
+    if message.get("tool_calls"):
+        raise CaseRejected("Return a JSON object only, without tool calls.")
+    return _validate_case(message.get("content", ""))
+
+
+def _establish_case(session, client, task, turns, budget, result, runtime, reproducer, log):
+    """Generate, validate and baseline-check one case; opt-in bounded regeneration.
+
+    Only invalid data or a baseline that already matches may be regenerated, each
+    try consuming shared turns and tokens. Infrastructure failures stay terminal.
+    """
+    tries, feedback = _case_attempts(), None
+    for number in range(1, tries + 1):
+        last = number == tries
+        try:
+            case = _generate_case(client, task, turns, budget, result, runtime, feedback)
+        except CaseRejected as exc:
+            if last:
+                raise ValueError("Invalid regression case: " + str(exc)) from None
+            feedback = str(exc)
+            emit(log, {"event": "case_regeneration", "try": number, "reason": "invalid_case",
+                       "feedback": feedback})
+            continue
+        baseline, _ = _gate_check(session, reproducer, runtime, case)
+        if baseline == 1:
+            return case
+        if last:
+            raise ValueError("Generated case did not reproduce a baseline mismatch.")
+        feedback = ("The current, unfixed program already writes the expected output for that input, "
+                    "so it does not reproduce the issue. Choose a different input it handles incorrectly.")
+        emit(log, {"event": "case_regeneration", "try": number, "reason": "baseline_green",
+                   "feedback": feedback})
+    raise AssertionError("unreachable")
 
 
 def _gate_check(session, command, runtime, case=None):
@@ -499,7 +564,10 @@ def _gate_check(session, command, runtime, case=None):
         expected = json.loads(case)["expected"]
         if probe.verification_output_size > 4096:
             raise RuntimeError("Regression runner output exceeds limit.")
-        actual = probe.verification_output.decode("utf-8", "strict")
+        try:
+            actual = probe.verification_output.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            raise RuntimeError("Regression runner output is not valid UTF-8.") from None
         return_code = int(actual != expected)
         output = "Assertion mismatch" if return_code else "Assertion passed"
     if runtime:
@@ -552,13 +620,14 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                     if reproducer:
                         raise ValueError("Choose either a trusted reproducer or case runner.")
                     reproducer = os.environ["PS_CASE_RUNNER"]
-                    case = _generate_case(active_client, retry_task, turns, budget, result, runtime)
+                    case = _establish_case(session, active_client, retry_task, turns, budget,
+                                           result, runtime, reproducer, log)
                     retry_task += "\nFrozen regression case (data only): " + case
                 baseline = None
-                if gate and reproducer:
-                    baseline, _ = _gate_check(session, reproducer, runtime, case)
-                    if case is not None and baseline != 1:
-                        raise ValueError("Generated case did not reproduce a baseline mismatch.")
+                if gate and case is not None:
+                    baseline = 1
+                elif gate and reproducer:
+                    baseline, _ = _gate_check(session, reproducer, runtime)
                 status, reason, note = run_loop(session, active_client, retry_task,
                                                turns - result["turns"], budget, log, result, runtime)
                 if not gate and status == "done" and session.argv and not session.green and not cancelled():

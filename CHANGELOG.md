@@ -10,6 +10,10 @@ The source branch now supports [optional Aider editing and proposal attribution]
 
 [v0.4.0-alpha.1](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.1) pins the experimental source at `e28bfd5`. Host handoff remains the default. See [the execution modes](docs/ROUTER.md).
 
+## 2026-12-18 - Unreleased generated-case fixes from the pilot audit
+
+The case prompt now asks for a literal stdin value and its exact output, not source code or tests. Unpaired surrogates are rejected before any runner call. Opt-in `PS_CASE_ATTEMPTS` (1 to 3, default 1, unchanged behavior) allows bounded regeneration of an invalid or already-green case. Each attempt uses shared turns and tokens. Runner infrastructure failures stay terminal. Case runs compare stdout only, and invalid UTF-8 output is reported as an infrastructure error. Offline tests cover each path.
+
 ## 2026-12-18 - Unreleased declarative regression cases
 
 Generate one bounded input/expected-output case before editing; require baseline mismatch and exact final output plus the suite. Runner failures remain infrastructure errors. Shared budgets and correction reuse the frozen case.

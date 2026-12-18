@@ -336,12 +336,15 @@ class Session:
         if not self.argv:
             return "No test command configured."
         timeout = min(300, self.router_runtime.remaining() or 300) if getattr(self, "router_runtime", None) else 300
-        with tempfile.TemporaryFile() as output:
+        case_mode = hasattr(self, "verification_input")
+        diagnostics = b""
+        # Case runs compare stdout exactly, so diagnostics are kept on a separate stream.
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
             try:
                 result = subprocess.run(self.argv, cwd=self.root, env=child_env(), stdout=output,
                                         input=getattr(self, "verification_input", None),
-                                        stdin=None if hasattr(self, "verification_input") else subprocess.DEVNULL,
-                                        stderr=subprocess.STDOUT,
+                                        stdin=None if case_mode else subprocess.DEVNULL,
+                                        stderr=errors if case_mode else subprocess.STDOUT,
                                         timeout=timeout, shell=False, check=False)
             except subprocess.TimeoutExpired:
                 self.test_timed_out = True
@@ -352,11 +355,15 @@ class Session:
             if size > OUT_LIMIT:
                 output.seek(-OUT_LIMIT // 2, os.SEEK_END)
                 body = body[:OUT_LIMIT // 2] + b"\n...\n" + output.read()
+            if case_mode:
+                errors.seek(0)
+                diagnostics = errors.read(OUT_LIMIT // 2)
         self.verification_output = body
         self.verification_output_size = size
         self.test_exit_code = result.returncode
         self.green = result.returncode == 0 and bool(self.written)
-        return clip(f"exit {result.returncode}\n" + body.decode("utf-8", "replace"))
+        text = body + (b"\n[stderr]\n" + diagnostics if diagnostics else b"")
+        return clip(f"exit {result.returncode}\n" + text.decode("utf-8", "replace"))
 
     def finish(self, status: str, note: str) -> str:
         if status not in {"done", "blocked"}:

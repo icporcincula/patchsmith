@@ -5,7 +5,7 @@ from patchsmith_plugin.tools import Session
 from test_loop import test_command
 
 
-@pytest.mark.parametrize('payload', [None, {}, {'input': 'x', 'expected': '2', 'command': 'bad'}, {'input': [], 'expected': '2'}, {'input': 'x' * 4097, 'expected': '2'}])
+@pytest.mark.parametrize('payload', [None, {}, {'input': 'x', 'expected': '2', 'command': 'bad'}, {'input': [], 'expected': '2'}, {'input': 'x' * 4097, 'expected': '2'}, {'input': '\ud800', 'expected': '2'}])
 def test_invalid_case(repo, tmp_path, monkeypatch, payload):
     monkeypatch.setenv('PS_VERIFICATION_GATE', '1')
     monkeypatch.setenv('PS_CASE_RUNNER', test_command('-c', 'pass'))
@@ -63,3 +63,123 @@ def test_native_generated_case_recovery(repo, tmp_path, monkeypatch, correct):
     assert (result['status'] == 'done') == correct
     assert result['turns'] == 5
     assert 'verification_recovery' in open(result['transcript_path']).read()
+
+
+def _case_env(monkeypatch, runner, attempts=None):
+    monkeypatch.setenv('PS_VERIFICATION_GATE', '1')
+    monkeypatch.setenv('PS_CASE_CONTRACT', 'Print app.value without newline')
+    monkeypatch.setenv('PS_CASE_RUNNER', runner)
+    if attempts is None:
+        monkeypatch.delenv('PS_CASE_ATTEMPTS', raising=False)
+    else:
+        monkeypatch.setenv('PS_CASE_ATTEMPTS', attempts)
+
+
+class ScriptedCases:
+    model = 'offline'
+
+    def __init__(self, *replies):
+        self.replies, self.prompts = list(replies), []
+
+    def complete(self, messages, tools, cap):
+        assert tools == []
+        self.prompts.append(messages[-1]['content'])
+        return {'content': self.replies.pop(0)}, {}
+
+
+def _repair(session, *args):
+    session.write_file('app.py', 'value = 2\n')
+    return 'done', None, 'done'
+
+
+PRINT_VALUE = ('-B', '-c', 'import app,sys; sys.stdin.read(); print(app.value,end="")')
+
+
+@pytest.mark.parametrize('first', ['{"input": "x", "expected": "1"}',
+                                   json.dumps({'input': 'def transform(s):' + 'x' * 4096, 'expected': '2'}),
+                                   'not json', '{"input": "\\udc81", "expected": "2"}'])
+def test_regeneration_recovers_invalid_or_green_case(repo, tmp_path, monkeypatch, first):
+    _case_env(monkeypatch, test_command(*PRINT_VALUE), '2')
+    client = ScriptedCases(first, '{"input": "x", "expected": "2"}')
+    monkeypatch.setattr(loop, 'run_loop', _repair)
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 5, 5000, False, log_dir=tmp_path)
+    assert result['status'] == 'done'
+    assert result['turns'] == 2
+    assert 'previous example was not usable' not in client.prompts[0]
+    assert 'previous example was not usable' in client.prompts[1]
+    assert first not in client.prompts[1]
+    assert '"case_regeneration"' in open(result['transcript_path'], encoding='utf-8').read()
+
+
+@pytest.mark.parametrize('attempts', [None, '1', '3'])
+def test_regeneration_is_bounded_and_opt_in(repo, tmp_path, monkeypatch, attempts):
+    _case_env(monkeypatch, test_command(*PRINT_VALUE), attempts)
+    client = ScriptedCases(*['{"input": "x", "expected": "1"}'] * 4)
+    monkeypatch.setattr(loop, 'run_loop', lambda *a: pytest.fail('edited without a reproducing case'))
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 8, 5000, False, log_dir=tmp_path)
+    assert result['status'] == 'error'
+    assert 'did not reproduce a baseline mismatch' in result['note']
+    assert result['turns'] == len(client.prompts) == int(attempts or 1)
+
+
+def test_regeneration_respects_shared_turns(repo, tmp_path, monkeypatch):
+    _case_env(monkeypatch, test_command(*PRINT_VALUE), '3')
+    client = ScriptedCases(*['{"input": "x", "expected": "1"}'] * 3)
+    monkeypatch.setattr(loop, 'run_loop', lambda *a: pytest.fail('edited without a reproducing case'))
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 2, 5000, False, log_dir=tmp_path)
+    assert result['status'] == 'error'
+    assert result['turns'] == 2
+
+
+@pytest.mark.parametrize('value', ['0', '4', 'two'])
+def test_case_attempts_validated_before_requests(repo, tmp_path, monkeypatch, value):
+    _case_env(monkeypatch, test_command(*PRINT_VALUE), value)
+    client = ScriptedCases()
+    result = loop.execute(Session(repo, ''), client, 'Fix', 3, 5000, False, log_dir=tmp_path)
+    assert result['status'] == 'error' and 'PS_CASE_ATTEMPTS' in result['note']
+    assert client.prompts == []
+
+
+def test_infrastructure_failure_is_not_regenerated(repo, tmp_path, monkeypatch):
+    _case_env(monkeypatch, test_command('-B', '-c', 'raise SystemExit(3)'), '3')
+    client = ScriptedCases('{"input": "x", "expected": "2"}')
+    monkeypatch.setattr(loop, 'run_loop', lambda *a: pytest.fail('edited after infrastructure failure'))
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 5, 5000, False, log_dir=tmp_path)
+    assert result['status'] == 'error' and 'infrastructure' in result['note']
+    assert len(client.prompts) == 1
+
+
+def test_runner_stderr_is_not_compared(repo, tmp_path, monkeypatch):
+    noisy = 'import app,sys; sys.stdin.read(); sys.stderr.write("warning\\n"); print(app.value,end="")'
+    _case_env(monkeypatch, test_command('-B', '-c', noisy))
+    monkeypatch.setattr(loop, 'run_loop', _repair)
+    client = ScriptedCases('{"input": "x", "expected": "2"}')
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 4, 5000, False, log_dir=tmp_path)
+    assert result['status'] == 'done'
+
+
+def test_invalid_utf8_output_is_infrastructure(repo, tmp_path, monkeypatch):
+    _case_env(monkeypatch, test_command('-B', '-c', 'import sys; sys.stdin.read(); sys.stdout.buffer.write(bytes([255]))'))
+    client = ScriptedCases('{"input": "x", "expected": "2"}')
+    monkeypatch.setattr(loop, 'run_loop', lambda *a: pytest.fail('edited after invalid output'))
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 4, 5000, False, log_dir=tmp_path)
+    assert result['status'] == 'error' and 'not valid UTF-8' in result['note']
+
+
+def test_case_input_bytes_reach_runner_exactly(repo, tmp_path, monkeypatch):
+    value = 'a\r\nb\rc\u0301\u65e5'
+    echo = 'import sys,app; data=sys.stdin.buffer.read(); sys.stdout.buffer.write(data if app.value == 2 else b"")'
+    _case_env(monkeypatch, test_command('-B', '-c', echo))
+    client = ScriptedCases(json.dumps({'input': value, 'expected': value}))
+    monkeypatch.setattr(loop, 'run_loop', _repair)
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 4, 5000, False, log_dir=tmp_path)
+    assert result['status'] == 'done'
+
+
+def test_prompt_requests_data_not_code(repo, tmp_path, monkeypatch):
+    _case_env(monkeypatch, test_command(*PRINT_VALUE))
+    client = ScriptedCases('{"input": "x", "expected": "2"}')
+    monkeypatch.setattr(loop, 'run_loop', _repair)
+    loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 4, 5000, False, log_dir=tmp_path)
+    assert 'never source code' in client.prompts[0]
+    assert 'Runner contract: Print app.value without newline' in client.prompts[0]
