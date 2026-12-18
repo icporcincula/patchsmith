@@ -52,3 +52,7 @@ An audit of the first matched pilot found three product-side causes. Three of te
 `PS_CASE_ATTEMPTS` (opt-in, 1 to 3, default 1) allows bounded regeneration, but only for an invalid response (malformed JSON, wrong fields, over-length strings, unpaired surrogates or tool calls) or a case whose baseline output already matches `expected`. Each try is a separate single-message request that consumes one shared turn and its tokens. Feedback states only the fixed reason for rejection. It never quotes the previous response, owner tests or expected outputs. Runner infrastructure failures, budget exhaustion and cancellation are never retried. After the last try the attempt stops, as before. Regenerations are logged as `case_regeneration` events.
 
 Windows runners must read stdin and write stdout as bytes, for example `sys.stdin.buffer` and `sys.stdout.buffer`. Text mode decodes stdin with the ANSI code page under the minimal child environment and translates newlines, so exact comparisons fail. The pilot's own Docker launcher had this defect. It is fixed in that evaluation harness, not in the product.
+
+## Stage 1: blind expectation agreement
+
+See the README independent generated expectations section for `PS_CASE_VERIFY=1`. Agreement is required before baseline execution. Disagreement and malformed predictions consume the existing `PS_CASE_ATTEMPTS` allowance; transport errors and exhausted budgets fail closed. This uses a fresh request to the same model, not an independent correctness oracle. Contracts must not contain owner answers.

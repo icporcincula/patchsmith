@@ -183,3 +183,47 @@ def test_prompt_requests_data_not_code(repo, tmp_path, monkeypatch):
     loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client, 'Fix', 4, 5000, False, log_dir=tmp_path)
     assert 'never source code' in client.prompts[0]
     assert 'Runner contract: Print app.value without newline' in client.prompts[0]
+
+@pytest.mark.parametrize('prediction', ['2', '3'])
+def test_blind_prediction(repo, tmp_path, monkeypatch, prediction):
+    _case_env(monkeypatch, test_command(*PRINT_VALUE))
+    monkeypatch.setenv('PS_CASE_VERIFY', '1')
+    client = ScriptedCases('{"input":"literal","expected":"2"}',
+                           json.dumps({'input': 'literal', 'expected': prediction}))
+    monkeypatch.setattr(loop, 'run_loop', _repair)
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client,
+                          'PRIVATE OWNER ANSWER', 5, 5000, False, log_dir=tmp_path)
+    assert (result['status'] == 'done') == (prediction == '2')
+    assert result['turns'] == 2
+    assert 'PRIVATE OWNER ANSWER' not in client.prompts[1]
+    assert '"2"' not in client.prompts[1]
+    assert 'literal' in client.prompts[1]
+
+
+def test_blind_disagreement_regenerates(repo, tmp_path, monkeypatch):
+    _case_env(monkeypatch, test_command(*PRINT_VALUE), '2')
+    monkeypatch.setenv('PS_CASE_VERIFY', '1')
+    client = ScriptedCases(*[json.dumps({'input': 'x', 'expected': v})
+                             for v in ['2', '3', '2', '2']])
+    monkeypatch.setattr(loop, 'run_loop', _repair)
+    result = loop.execute(Session(repo, test_command('-B', '-c', 'pass')), client,
+                          'Fix', 6, 8000, False, log_dir=tmp_path)
+    assert result['status'] == 'done'
+    assert result['turns'] == 4
+
+@pytest.mark.parametrize('failure', ['budget', 'infra'])
+def test_blind_failure_closed(repo, tmp_path, monkeypatch, failure):
+    _case_env(monkeypatch, test_command(*PRINT_VALUE), '3')
+    monkeypatch.setenv('PS_CASE_VERIFY', '1')
+    class Client(ScriptedCases):
+        def complete(self, *args):
+            if self.prompts:
+                raise RuntimeError('predictor infrastructure failed')
+            return super().complete(*args)
+    client = Client('{"input":"x","expected":"2"}')
+    monkeypatch.setattr(loop, 'run_loop', lambda *a: pytest.fail('edited without agreement'))
+    result = loop.execute(Session(repo, ''), client, 'Fix',
+                          1 if failure == 'budget' else 6, 8000, False, log_dir=tmp_path)
+    assert result['status'] == 'error'
+    assert result['turns'] == 1
+    assert len(client.prompts) == 1

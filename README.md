@@ -259,3 +259,18 @@ The candidate failed the keep rule because fixture success decreased. It is pres
 See [comparison](eval/phase5-comparison.table.md), [protocol](eval/phase5-protocol.json), and the before/after results and transcripts in eval/. Public evidence omits disposable Git base identifiers, transient transcript paths and incidental start/check/residency-expiry timestamps. Relative links to the released transcripts remain in the result files. Every run, failure, outcome and numeric measurement is retained. Untouched originals and candidate source are preserved privately at C:/tmp/patchsmith-phase5-originals/experiment. The saved candidate patch reproduces all measured source hashes in a fresh baseline clone.
 
 Opt-in [generated regression cases](docs/verification-gate.md#generated-declarative-cases-2026-12-18) verify repairs with an owner-configured string runner.
+
+### Independent generated expectations (stage 1)
+
+`PS_CASE_VERIFY=1` opts into a separate blind prediction before baseline execution.
+Default `0` preserves v5 behavior; other values fail validation. The predictor uses
+only `PS_CASE_CONTRACT` and the literal input in a fresh, tool-free request to the
+same configured client. It receives no generation answer, task/brief, conversation,
+candidate code, or owner answer. Exact input and expected-output agreement is
+required. `PS_CASE_ATTEMPTS` (1–3, default 1) bounds regeneration on disagreement
+or invalid predictions. Request/runtime failures remain terminal. Both requests
+consume the existing shared turn, token and runtime budgets.
+
+This checks consistency, not correctness: the same model can repeat a mistaken
+interpretation, and the operator must keep the contract free of answer leakage.
+No independent model or external oracle is claimed. No benchmark was run.

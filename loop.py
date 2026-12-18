@@ -490,12 +490,17 @@ def _validate_case(content):
     return json.dumps(case, ensure_ascii=True)
 
 
-def _generate_case(client, task, turns, budget, result, runtime, feedback=None):
+def _generate_case(client, task, turns, budget, result, runtime, feedback=None, blind_input=None):
     contract = os.environ.get("PS_CASE_CONTRACT", "")
     if not contract or len(contract) > 8000:
         raise ValueError("Configure a bounded PS_CASE_CONTRACT.")
     content = (CASE_PROMPT + contract + "\nIssue and brief (context only; do not copy code from it): "
                + task)
+    if blind_input is not None:
+        content = ("Independently predict the exact output under the runner contract. "
+                   "Return only JSON {\"input\": string, \"expected\": string}, echoing the literal input. "
+                   "Do not assume behavior absent from the contract.\nRunner contract: " + contract
+                   + "\nLiteral input (JSON string): " + json.dumps(blind_input, ensure_ascii=True))
     if feedback:
         content += "\nYour previous example was not usable: " + clip(feedback, 600)
     messages = [{"role": "user", "content": content}]
@@ -520,14 +525,24 @@ def _generate_case(client, task, turns, budget, result, runtime, feedback=None):
 def _establish_case(session, client, task, turns, budget, result, runtime, reproducer, log):
     """Generate, validate and baseline-check one case; opt-in bounded regeneration.
 
-    Only invalid data or a baseline that already matches may be regenerated, each
+    Invalid data, blind disagreement, or a baseline that already matches may be regenerated, each
     try consuming shared turns and tokens. Infrastructure failures stay terminal.
     """
+    verify = os.environ.get("PS_CASE_VERIFY", "0")
+    if verify not in {"0", "1"}:
+        raise ValueError("PS_CASE_VERIFY must be 0 or 1.")
     tries, feedback = _case_attempts(), None
     for number in range(1, tries + 1):
         last = number == tries
         try:
             case = _generate_case(client, task, turns, budget, result, runtime, feedback)
+            if verify == "1":
+                original = json.loads(case)
+                prediction = _generate_case(client, "", turns, budget, result, runtime,
+                                            blind_input=original["input"])
+                if json.loads(prediction) != original:
+                    raise CaseRejected("Independent prediction disagreed; choose a new example.")
+                emit(log, {"event": "case_verified", "try": number})
         except CaseRejected as exc:
             if last:
                 raise ValueError("Invalid regression case: " + str(exc)) from None

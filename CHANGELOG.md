@@ -2,6 +2,8 @@
 
 ## Current
 
+Stage 1 adds opt-in blind expectation agreement via `PS_CASE_VERIFY=1`; v5 defaults remain unchanged.
+
 Opt-in model-generated string regression cases use an owner-configured fixed runner before edits and during final verification.
 
 The opt-in [verification gate](docs/verification-gate.md) supports one bounded native correction before final verification.
@@ -76,3 +78,9 @@ report whether tests actually ran and passed.
 ## 2026-12-18 - Native finish history repair
 
 Record explicit-finish context groups and answer trailing tool calls as skipped before recovery. Added offline coverage for protocol completeness and prevention of edits after finish.
+
+## 2026-12-19
+
+- Added opt-in `PS_CASE_VERIFY=1` blind expectation agreement before generated
+  cases may reach the runner, with bounded regeneration and shared budgets.
+  Defaults remain unchanged; stage 1 has no benchmark, merge or release.
