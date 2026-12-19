@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -31,17 +32,28 @@ def test_preflight_checks_model_only_for_local_execution(repo, monkeypatch):
         assert seen == ["/v1/models"] * 2
 
 
-def test_local_review_walkthrough(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("approve", [False, True], ids=["decline", "approve"])
+def test_local_review_walkthrough(repo, tmp_path, monkeypatch, approve):
     data = tmp_path / "data"
     monkeypatch.setattr(patches, "ARTIFACT_ROOT", data / "proposals")
     source = repo / "parser.py"
     original = b"def parse(items):\n    return [x for x in items if x]\n"
     source.write_bytes(original)
-    (repo / "test_parser.py").write_bytes(b"from parser import parse\nassert parse([0, None, 1]) == [0, 1]\n")
+    (repo / "test_parser.py").write_bytes(
+        b'from parser import parse\nassert parse([0, None, "", 1]) == [0, "", 1]\n'
+    )
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-qm", "Parser"], cwd=repo, check=True)
     command = test_command("-B", "test_parser.py")
-    assert subprocess.run([sys.executable, "-B", "test_parser.py"], cwd=repo, capture_output=True).returncode
+
+    def run_parser():
+        return subprocess.run([sys.executable, "-B", "test_parser.py"], cwd=repo, capture_output=True)
+
+    failure = run_parser()
+    assert failure.returncode == 1 and b"AssertionError" in failure.stderr
+    source.write_bytes(original.replace(b"if x]", b"if x or x == 0]"))
+    assert run_parser().stderr == failure.stderr
+    source.write_bytes(original)
     before = snapshot(repo)
 
     async def review(url):
@@ -60,14 +72,14 @@ def test_local_review_walkthrough(repo, tmp_path, monkeypatch):
                     assert not response.isError, response
                     return response.structuredContent
 
-                task = "Preserve zero and skip missing values."
+                task = "Preserve zero and empty strings. Skip only None."
                 assert (await call("task_preflight", workdir=str(repo)))["status"] == "ready"
                 first = await call("implement_task", task=task, workdir=str(repo))
                 assert first["executor"] == "local" and first["verification"]["exit_code"] == 0
                 assert first["verification"]["command"] == command
                 assert snapshot(repo) == before
                 second = await call("revise_proposal", patch_path=first["patch_path"], task=task,
-                                    feedback="Use an explicit None check and keep the interface.")
+                                    feedback="Add a docstring and keep the interface.")
                 assert second["status"] == "done" and second["verification"]["outcome"] == "passed"
                 assert second["patch_sha256"] != first["patch_sha256"]
                 assert second["base_head"] == first["base_head"]
@@ -80,13 +92,21 @@ def test_local_review_walkthrough(repo, tmp_path, monkeypatch):
                 assert all(row["verification"] == "passed" for row in recent["runs"])
                 return first, second
 
-    def edit(condition):
-        return "edit_file", {"path": "parser.py", "old": "if x]", "new": condition}
+    def edit(body):
+        return "edit_file", {"path": "parser.py", "old": original.decode(), "new": body}
 
-    with scripted(edit("if x or x == 0]"), FINISH, edit("if x is not None]"), FINISH,
+    fixed = original.decode().replace("if x]", "if x is not None]")
+    revised = fixed.replace("    return", '    """Skip only None."""\n    return')
+    with scripted(edit(fixed), FINISH, edit(revised), FINISH,
                   models=["small"]) as (url, seen):
         first, second = asyncio.run(asyncio.wait_for(review(url), timeout=40))
     assert len(seen) == 5
+    assert not subprocess.check_output(["git", "status", "--short"], cwd=repo)
+    if not approve:
+        declined = run_parser()
+        assert (declined.returncode, declined.stderr) == (failure.returncode, failure.stderr)
+        return
+
     approval = {key: second[key] for key in ("patch_path", "patch_sha256")}
     wrong = {**approval, "patch_sha256": first["patch_sha256"]}
     assert patches.apply_patch(wrong)["reason"] == "approval_mismatch"
