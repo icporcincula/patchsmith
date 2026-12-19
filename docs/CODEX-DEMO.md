@@ -4,6 +4,8 @@
 
 This 19-second replay uses the diffs, hashes and test outcomes from a headless Codex app-server session on Windows. The captions summarize the interaction. It covers one file and one test. The Desktop UI was outside this check.
 
+For [issue #4](https://github.com/icporcincula/patchsmith/issues/4), follow the [pinned install and upgrade instructions](../README.md#codex-desktop-beta) first. Record the plugin checkout SHA and whether you reinstalled. Leave experimental verification off.
+
 ## Try it in a disposable Git project
 
 With Git and Python 3.12 available, run these commands in PowerShell. Use a new directory outside the plugin checkout.
@@ -28,7 +30,7 @@ git commit -m "Reproduce dropped zero"
 python -B -m unittest -q
 ```
 
-Expect a failure because the parser returns only `[1]`. [Install Patchsmith](../README.md#install) and start your local model. The recorded setup used Qwen4-35B-A3B NVFP4 on Basalt v0.7.0. The model ID is a server alias. Check your own server's IDs before launching Codex.
+Expect a failure because the parser returns only `[1]`. Start your local model. The recorded setup used Qwen4-35B-A3B NVFP4 on Basalt v0.7.0. The model ID is a server alias. Check your own server's IDs before launching Codex.
 
 ```powershell
 $env:PS_ROUTER_MODE = "local"
