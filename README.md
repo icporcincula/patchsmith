@@ -2,11 +2,11 @@
 
 Ask Codex, Claude Code or Hermes for a small fix. A local model edits an isolated copy, runs the test command you choose and returns a diff. You can request a revision or decline the change while your working tree stays clean.
 
-[Experimental release](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.1) · [Install](#install) · [Try the parser example](docs/CODEX-DEMO.md) · [Report your experience](https://github.com/icporcincula/patchsmith/issues/4)
+[Experimental release](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.2) · [Install](#install) · [Try the parser example](docs/CODEX-DEMO.md) · [Report your experience](https://github.com/icporcincula/patchsmith/issues/4)
 
 [![19-second Codex replay. Qwen4 on Basalt fixes a parser that dropped zero, then revises the diff without touching the original checkout.](docs/codex-replay.gif)](docs/CODEX-DEMO.md)
 
-**On this branch** [Choose the Aider editor or trace a change with `blame`](docs/EDITORS.md). Both features are newer than the tagged alpha.
+[Choose the Aider editor or trace a change with `blame`](docs/EDITORS.md). Native editing is the default.
 
 The opt-in [completion verification gate](docs/verification-gate.md) allows one bounded native correction using failed-check feedback.
 
@@ -20,18 +20,36 @@ For conditional routing and shadow logging, see [the router contract](docs/ROUTE
 
 ### Codex desktop beta
 
-Clone this repository and install the server dependency into the Python 3.12+
-interpreter that Codex can find as `python`. Git must also be on PATH.
+**Desktop test target: `v0.4.0-alpha.2`** (commit `00e3f91`). The README inside that tag links to alpha.1 by mistake. Stay on alpha.2 for [issue #4](https://github.com/icporcincula/patchsmith/issues/4). Leave experimental verification off.
+
+With Git and Python 3.12+ available on PATH as `git` and `python`, start in a new directory for a first install.
 
 ```sh
+git clone --branch v0.4.0-alpha.2 https://github.com/icporcincula/patchsmith.git
+cd patchsmith
+git rev-parse --short HEAD
 python -m pip install -r requirements-codex.txt
 codex plugin marketplace add .
+codex plugin add patchsmith@patchsmith-local --json
 ```
 
-From the repository root, run the commands above. In the desktop app's Plugins
-directory, choose the **Patchsmith** marketplace and install **Patchsmith**.
-Restart the app if the marketplace does not appear, then open a new local
-Codex chat in the target project.
+Alternatively, after registering the marketplace, install **Patchsmith** from the desktop Plugins directory. Restart the app if the marketplace is missing.
+
+#### Upgrade and verify
+
+For an upgrade, use the clean checkout already registered with Codex. Save local work before switching.
+
+```sh
+git fetch origin --tags
+git switch --detach v0.4.0-alpha.2
+git rev-parse --short HEAD
+python -m pip install -r requirements-codex.txt
+codex plugin add patchsmith@patchsmith-local --json
+```
+
+Switching tags alone can leave a stale install. Both alpha.1 and alpha.2 display Codex plugin version `0.2.0`. Check that the plugin checkout SHA starts with `00e3f91`. Open `.mcp.json` under the CLI result's `installedPath` and compare it with the checkout. The alpha.2 copy lists `PS_VERIFICATION_GATE` in `env_vars`. Its presence does not enable verification.
+
+If they differ, use `codex plugin list --marketplace patchsmith-local --json` to check the local source path. Reinstall from the registered source before testing. After setting the environment below, restart Codex and open a fresh chat in the disposable project. Report the plugin checkout SHA and fresh install or reinstall, leaving local paths private.
 
 The [recorded setup](docs/CODEX-DEMO.md) uses Qwen4 on Basalt. For an Ollama example with `qwen3.5:9b` already available, set these variables in PowerShell before launching Codex:
 
@@ -267,7 +285,7 @@ Default `0` preserves v5 behavior; other values fail validation. The predictor u
 only `PS_CASE_CONTRACT` and the literal input in a fresh, tool-free request to the
 same configured client. It receives no generation answer, task/brief, conversation,
 candidate code, or owner answer. Exact input and expected-output agreement is
-required. `PS_CASE_ATTEMPTS` (1�3, default 1) bounds regeneration on disagreement
+required. `PS_CASE_ATTEMPTS` (1 to 3, default 1) bounds regeneration on disagreement
 or invalid predictions. Request/runtime failures remain terminal. Both requests
 consume the existing shared turn, token and runtime budgets.
 

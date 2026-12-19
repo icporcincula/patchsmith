@@ -2,6 +2,8 @@
 
 ## Current
 
+2026-12-19 - Pinned the desktop walkthrough to [v0.4.0-alpha.2](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.2) (`00e3f91`). Documented Codex reinstalls and cache checks. Reserved `0.4.0-alpha.3` for the next JSON plugin packages and added release checks. No change to the published tags or Hermes catalog.
+
 2026-12-19 ? Claude defaults to the native editor. Claude and Codex forward both case controls. Editors stop when case generation or prediction uses the final turn.
 
 Stage 1 adds opt-in blind expectation agreement via `PS_CASE_VERIFY=1`; v5 defaults remain unchanged.
