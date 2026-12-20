@@ -93,3 +93,6 @@ Record explicit-finish context groups and answer trailing tool calls as skipped 
 
 ## 2026-12-20
 - Add independent PS_VERIFICATION_RECOVERY control; preserve the existing default and bounded safety checks.
+
+- 2026-12-20: Expand offline recovery regressions for unset/explicit enabled settings, invalid values and Codex manifest forwarding; document empty host environment normalization.
+- Fix Claude plugin forwarding of PS_VERIFICATION_RECOVERY so explicit 0/1 reaches the MCP process.

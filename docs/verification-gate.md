@@ -60,3 +60,5 @@ See the README independent generated expectations section for `PS_CASE_VERIFY=1`
 ## Independent recovery control (2026-12-20)
 
 Stock v5: leave PS_VERIFICATION_GATE unset. Trusted verification alone: set PS_VERIFICATION_GATE=1 and PS_VERIFICATION_RECOVERY=0. Trusted verification with one bounded native recovery: set both to 1. Recovery defaults to 1 for compatibility; any other explicit value disables recovery. This control never enables the gate or relaxes verification, rollback, turn or token limits. Configure the trusted owner reproducer and tests as above.
+
+Codex MCP startup normalizes empty PS_* environment values to unset for host templating compatibility. An empty recovery value therefore uses the enabled default through that entry point; use explicit `0` to disable it. Direct execution treats an explicit empty value as disabled. Explicit `0` and `1` survive host normalization. Manifest forwarding is configured, but actual desktop host forwarding still requires a live host check.
