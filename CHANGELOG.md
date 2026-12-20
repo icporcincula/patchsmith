@@ -90,3 +90,6 @@ Record explicit-finish context groups and answer trailing tool calls as skipped 
 - Added opt-in `PS_CASE_VERIFY=1` blind expectation agreement before generated
   cases may reach the runner, with bounded regeneration and shared budgets.
   Defaults remain unchanged; stage 1 has no benchmark, merge or release.
+
+## 2026-12-20
+- Add independent PS_VERIFICATION_RECOVERY control; preserve the existing default and bounded safety checks.

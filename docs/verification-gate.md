@@ -56,3 +56,7 @@ Windows runners must read stdin and write stdout as bytes, for example `sys.stdi
 ## Stage 1: blind expectation agreement
 
 See the README independent generated expectations section for `PS_CASE_VERIFY=1`. Agreement is required before baseline execution. Disagreement and malformed predictions consume the existing `PS_CASE_ATTEMPTS` allowance; transport errors and exhausted budgets fail closed. This uses a fresh request to the same model, not an independent correctness oracle. Contracts must not contain owner answers.
+
+## Independent recovery control (2026-12-20)
+
+Stock v5: leave PS_VERIFICATION_GATE unset. Trusted verification alone: set PS_VERIFICATION_GATE=1 and PS_VERIFICATION_RECOVERY=0. Trusted verification with one bounded native recovery: set both to 1. Recovery defaults to 1 for compatibility; any other explicit value disables recovery. This control never enables the gate or relaxes verification, rollback, turn or token limits. Configure the trusted owner reproducer and tests as above.

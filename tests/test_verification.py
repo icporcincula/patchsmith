@@ -210,3 +210,17 @@ def test_explicit_finish_closes_native_tool_history(repo, tmp_path, monkeypatch)
     assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == ["finish", "late"]
     assert 1 in ctx.turns
     assert (repo / "app.py").read_bytes() == b"value = 1\n"
+
+
+@pytest.mark.parametrize("value", ["0", "false", "", "invalid"])
+def test_disabled_recovery_blocks(repo, monkeypatch, value):
+    from test_loop import EDIT, FINISH, invoke, scripted
+    monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
+    monkeypatch.setenv("PS_VERIFICATION_RECOVERY", value)
+    monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command(
+        "-B", "-c", "import app; assert app.value == 3"))
+    with scripted(EDIT, FINISH) as (url, seen):
+        result = invoke(repo, url, test_command=test_command("-B", "-c", "pass"), max_turns=10)
+    assert result["status"] == "blocked"
+    assert result["turns"] == 2
+    assert not any("Completion verification failed" in str(r) for r in seen)
