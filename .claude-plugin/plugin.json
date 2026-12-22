@@ -1,6 +1,6 @@
 {
   "name": "patchsmith",
-  "version": "0.4.0-alpha.3",
+  "version": "0.4.0-alpha.3.local1",
   "description": "Delegate a bounded coding task to a local model and review the proposed patch.",
   "author": {
     "name": "icporcincula"
@@ -31,8 +31,10 @@
         "PS_VERIFICATION_GATE": "${PS_VERIFICATION_GATE:-}",
         "PS_VERIFICATION_RECOVERY": "${PS_VERIFICATION_RECOVERY:-}",
         "PS_ISSUE_REPRODUCER": "${PS_ISSUE_REPRODUCER:-}",
+        "PS_ISSUE_SIGNATURE": "${PS_ISSUE_SIGNATURE:-}",
         "PS_CASE_RUNNER": "${PS_CASE_RUNNER:-}",
         "PS_CASE_CONTRACT": "${PS_CASE_CONTRACT:-}",
+        "PS_STRICT_FILES": "${PS_STRICT_FILES:-}",
         "PS_MAX_TURNS": "${PS_MAX_TURNS:-}",
         "PS_CTX_BUDGET": "${PS_CTX_BUDGET:-}",
         "PS_ENV_PASSTHROUGH": "${PS_ENV_PASSTHROUGH:-}",

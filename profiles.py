@@ -32,11 +32,17 @@ def main():
     parser.add_argument("workdir", type=Path)
     parser.add_argument("--test-command", required=True)
     parser.add_argument("--model")
+    parser.add_argument("--issue-reproducer", help="Trusted command that fails (exit 1) only for the current issue.")
+    parser.add_argument("--issue-signature", help="Text its output must contain before any edit.")
     args = parser.parse_args()
     root = args.workdir.resolve(strict=True)
     check_workdir(root)
     if not root.is_dir() or not args.test_command.strip():
         parser.error("Use an existing project directory and a nonempty test command.")
+    issue = {key: value for key, value in {"issue_reproducer": args.issue_reproducer,
+                                           "issue_signature": args.issue_signature}.items() if value and value.strip()}
+    if len(issue) == 1:
+        parser.error("Set --issue-reproducer and --issue-signature together.")
     path = profile_path()
     if path.is_symlink() or (path.parent.exists() and path.parent.is_symlink()):
         parser.error("Profile storage must not be a link.")
@@ -44,7 +50,7 @@ def main():
     records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     if not isinstance(records, dict):
         parser.error("Invalid project profiles file.")
-    records[str(root)] = {"test_command": args.test_command, **({"model": args.model} if args.model else {})}
+    records[str(root)] = {"test_command": args.test_command, **({"model": args.model} if args.model else {}), **issue}
     temporary = path.with_suffix(".tmp")
     with temporary.open("x", encoding="utf-8") as stream:
         json.dump(records, stream, indent=2)

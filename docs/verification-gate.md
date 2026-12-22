@@ -8,6 +8,19 @@ Checks run inside the verification exception boundary, before test restoration a
 
 Offline coverage: explicit/automatic finishes, missing evidence, always-green baseline, genuine repair, stale green results, empty edits, and infrastructure exit failures. No model or GPU runs are required.
 
+The baseline check runs before the first model request. A missing, already-green or erroring check stops the attempt with zero model turns. Set `PS_ISSUE_SIGNATURE` to text the baseline output must contain, so a failure for another reason does not count. Results include a `gate` object with the baseline, issue and test exit codes.
+
+`python -B regression_check.py /outside/the/checkout/test_issue.py` is a ready-made reproducer for pytest files. It exits 1 only when test bodies failed, 0 only when every test passed and 3 for collection errors, fixture errors, skips and empty files. It prints exception messages, never source, and refuses a file inside the checkout. Keep the file outside so the model cannot read or change it. With `PS_VERIFICATION_RECOVERY=1`, failed-check output is shown to the model once. Use `0` when the check must stay independent of the model.
+
+A host started without `PS_*` variables, such as a desktop app, reads owner defaults from `settings.json` in the data directory (`~/.patchsmith` for Codex and Claude Code). The process environment wins. Commands are refused there. Set them per project from this folder, using the same data directory as the host:
+
+```powershell
+$env:PS_DATA_DIR = "$HOME\.patchsmith"
+python -B profile_cli.py C:\path\project --test-command "python -B -m pytest -q" --issue-reproducer "python -B C:\patchsmith\regression_check.py C:\checks\test_issue.py" --issue-signature "AssertionError: zero was dropped"
+```
+
+A profile is read for each task, so no restart is needed. Rerun without the issue options to clear them. A reproducer left over from a fixed issue is already green and stops the next task.
+
 ## Example for a Python project
 
 Choose a focused regression test that already exists in the checkout and fails for the reported defect. Run both commands from the checkout root. For example, in PowerShell, replace the test selector with your own before starting Patchsmith.

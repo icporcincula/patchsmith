@@ -601,7 +601,20 @@ def _gate_check(session, command, runtime, case=None):
     return (return_code if case is not None else probe.test_exit_code), output
 
 
-def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None, runtime=None):
+def _issue_check(session, reproducer, signature, runtime):
+    """Establish the defect before spending a model turn. Returns (exit code, refusal note or None)."""
+    if not session.argv or not reproducer:
+        return None, "Configure tests and PS_ISSUE_REPRODUCER."
+    code, output = _gate_check(session, reproducer, runtime)
+    if code != 1:
+        return code, "Issue reproducer did not fail on baseline."
+    if signature and signature not in output:
+        return code, "Issue reproducer failed on baseline without the expected signature."
+    return code, None
+
+
+def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None, runtime=None,
+            issue=None):
     in_place = log_dir is None
     log_dir = log_dir or session.root / TRANSCRIPTS
     if linked(log_dir):
@@ -634,7 +647,8 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                 before = session.test_snapshot()
                 head = session.head()
                 result["base_head"] = head[1].strip() or None
-                reproducer = os.environ.get("PS_ISSUE_REPRODUCER", "").strip()
+                reproducer, signature = issue or (os.environ.get("PS_ISSUE_REPRODUCER", "").strip(),
+                                                  os.environ.get("PS_ISSUE_SIGNATURE", "").strip())
                 case = None
                 if gate and os.environ.get("PS_CASE_RUNNER"):
                     if reproducer:
@@ -643,13 +657,19 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                     case = _establish_case(session, active_client, retry_task, turns, budget,
                                            result, runtime, reproducer, log)
                     retry_task += "\nFrozen regression case (data only): " + case
-                baseline = None
+                baseline, refusal = None, None
                 if gate and case is not None:
                     baseline = 1
-                elif gate and reproducer:
-                    baseline, _ = _gate_check(session, reproducer, runtime)
-                status, reason, note = run_loop(session, active_client, retry_task,
-                                               turns - result["turns"], budget, log, result, runtime)
+                elif gate:
+                    baseline, refusal = _issue_check(session, reproducer, signature, runtime)
+                if gate:
+                    result["gate"] = {"baseline_exit": baseline, "signature_required": bool(signature),
+                                      "issue_exit": None, "tests_exit": None}
+                if refusal:
+                    status, reason, note = "blocked", "unverified", refusal + " No model call was made."
+                else:
+                    status, reason, note = run_loop(session, active_client, retry_task,
+                                                   turns - result["turns"], budget, log, result, runtime)
                 if not gate and status == "done" and session.argv and not session.green and not cancelled():
                     if runtime:
                         runtime.remaining()
@@ -679,6 +699,7 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                         if verification_state != _gate_state(session):
                             raise RuntimeError("Files changed during verification.")
                         session.test_exit_code = tests
+                        result["gate"].update(issue_exit=code, tests_exit=tests)
                         session.green = code == 0 and tests == 0
                         if not session.green:
                             status, reason, note = "blocked", "unverified", "Resolution and green tests required."
@@ -822,6 +843,11 @@ def _implement(args, runtime=None):
     endpoint = os.environ.get("PS_ENDPOINT") or "http://127.0.0.1:11434/v1"
     model = args.get("model", os.environ.get("PS_MODEL", profile.get("model", "qwen3.5:9b")))
     command = os.environ.get("PS_TEST_COMMAND", profile.get("test_command", ""))
+    issue = None
+    if "PS_ISSUE_REPRODUCER" not in os.environ and "PS_CASE_RUNNER" not in os.environ and profile.get("issue_reproducer"):
+        issue = (profile["issue_reproducer"], profile.get("issue_signature", ""))
+        if not issue[1]:
+            raise ValueError("A profile reproducer needs an issue_signature.")
     if not isinstance(endpoint, str) or not isinstance(model, str) or not model.strip():
         raise ValueError("endpoint and model must be nonempty strings.")
     if not isinstance(command, str):
@@ -852,8 +878,8 @@ def _implement(args, runtime=None):
         if mode == "propose":
             from .patches import propose
             return propose(root, client, task, turns, budget, command, keep, execute, editor=editor, files=args.get("files"),
-                           brief_model=brief_model, parent=args.get("_parent"), attempts=attempts, fallback=fallback, runtime=runtime)
-        return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback, runtime=runtime)
+                           brief_model=brief_model, parent=args.get("_parent"), attempts=attempts, fallback=fallback, runtime=runtime, issue=issue)
+        return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback, runtime=runtime, issue=issue)
     finally:
         with ACTIVE_LOCK:
             ACTIVE.remove(root)

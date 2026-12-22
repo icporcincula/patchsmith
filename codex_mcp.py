@@ -34,7 +34,7 @@ async def list_tools():
                 "task": {"type": "string", "minLength": 1},
                 "brief_model": {"type": "string", "minLength": 1, "description": "Known brief author/model label. Omit if unknown."},
                 "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
-                          "description": "Required for Aider. Existing editable source paths relative to workdir."},
+                          "description": "Required for Aider or PS_STRICT_FILES=1. Existing editable source paths relative to workdir."},
                 "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."},
                 "workdir": {"type": "string", "description": "Absolute path to the project checkout."},
             },
@@ -72,7 +72,7 @@ async def list_tools():
             "task": {"type": "string", "minLength": 1},
             "brief_model": {"type": "string", "minLength": 1, "description": "Known brief author/model label. Omit if unknown."},
             "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
-                      "description": "Required for Aider. Existing editable source paths relative to workdir."},
+                      "description": "Required for Aider or PS_STRICT_FILES=1. Existing editable source paths relative to workdir."},
             "category": {"type": "string", "description": "Measured E39 category; unknown routes to frontier."}, "workdir": {"type": "string"}},
             "required": ["task", "workdir"], "additionalProperties": False},
     ), Tool(
@@ -176,6 +176,8 @@ async def main():
     package = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = package
     spec.loader.exec_module(package)
+    from patchsmith_codex.settings import apply as apply_settings
+    apply_settings(os.environ)
     async with stdio_server() as (reader, writer):
         await server.run(reader, writer, server.create_initialization_options())
 

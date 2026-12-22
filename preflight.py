@@ -7,7 +7,7 @@ import shlex
 import shutil
 from http.client import HTTPException
 
-from .guards import check_workdir
+from .guards import check_workdir, data_root
 from .llm import local_url, model_listed
 from .router import execution_mode
 from .loop import positive
@@ -32,6 +32,10 @@ def inspect(workdir):
         executable = argv[0].strip('"') if argv else ""
         checks["test_executable_found"] = bool(shutil.which(executable))
     checks["model_listed"] = None
+    gate = os.environ.get("PS_VERIFICATION_GATE") == "1"
+    if gate:
+        checks["issue_check_configured"] = bool(
+            os.environ.get("PS_ISSUE_REPRODUCER") or os.environ.get("PS_CASE_RUNNER") or profile.get("issue_reproducer"))
     if mode in {"frontier-only", "shadow"}:
         note = "Tasks return to the host. Set PS_ROUTER_MODE=local before launch for local proposals."
     else:
@@ -46,6 +50,8 @@ def inspect(workdir):
                 note = "Load the selected model or set PS_MODEL to an exact ID from /v1/models."
             elif not checks["test_executable_found"]:
                 note = "Set PS_TEST_COMMAND to a trusted command available on PATH."
+            elif not checks.get("issue_check_configured", True):
+                note = "Set a reproducer and signature for this task. The gate refuses to start without them."
             else:
                 note = "Model listed. Generation and tests have not run."
                 if mode == "route":
@@ -63,6 +69,9 @@ def inspect(workdir):
         note = "Select native or use PS_EDITOR=aider with PS_ROUTER_MODE=local."
     return {"editor": editor, "status": "ready" if all(checks.values()) else "needs_setup", "workdir": str(root),
             "mode": mode, "model": model, "endpoint": endpoint, "note": note,
+            "harness": os.environ.get("PS_HARNESS") or "base",
+            "strict_files": os.environ.get("PS_STRICT_FILES", "0") == "1",
+            "verification_gate": gate, "data_dir": str(data_root()),
             "max_turns": positive(os.environ.get("PS_MAX_TURNS", 25), "max_turns", 60),
             "context_budget_tokens": positive(os.environ.get("PS_CTX_BUDGET", 24000), "context_budget_tokens"),
             "checks": checks, "test_command": command or None}

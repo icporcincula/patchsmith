@@ -2,6 +2,8 @@
 
 ## Current
 
+2026-12-22 - Local descendant of alpha.3, not released. The verification gate now checks the reproducer before any model turn and can require a failure signature. Added `regression_check.py`, per-project reproducers, startup `settings.json` defaults and forwarding for `PS_STRICT_FILES` and `PS_ISSUE_SIGNATURE`. Behavior with the gate off is unchanged.
+
 2026-12-22 - A failed `edit_file` match now says whether an earlier edit already replaced the text and shows the current lines.
 
 2026-12-22 - Added opt-in strict file scope for native proposals. Green tests alone cannot complete a strict proposal without an authorized edit.

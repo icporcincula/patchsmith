@@ -28,9 +28,12 @@ def test_verification_distinguishes_unconfigured_and_passed(repo, tmp_path, monk
 def test_gate_rejects_empty_and_unconfigured(repo, tmp_path, monkeypatch):
     monkeypatch.setenv('PS_VERIFICATION_GATE', '1')
     monkeypatch.setattr(loop, 'run_loop', lambda *args: ('done', None, 'Done'))
-    result = loop.execute(Session(repo, ''), Client(), 'Edit', 2, 1000, False, log_dir=tmp_path)
+    failing = test_command('-B', '-c', 'import app; assert app.value == 2')
+    monkeypatch.setenv('PS_ISSUE_REPRODUCER', failing)
+    result = loop.execute(Session(repo, failing), Client(), 'Edit', 2, 1000, False, log_dir=tmp_path)
     assert result['status'] == 'blocked'
     assert result['reason'] == 'empty_patch'
+    monkeypatch.delenv('PS_ISSUE_REPRODUCER')
 
     def edit(session, *args):
         session.write_file('app.py', 'value = 2\n')
