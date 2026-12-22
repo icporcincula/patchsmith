@@ -2,6 +2,8 @@
 
 ## Current
 
+2026-12-22 - A failed `edit_file` match now says whether an earlier edit already replaced the text and shows the current lines.
+
 2026-12-22 - Added opt-in strict file scope for native proposals. Green tests alone cannot complete a strict proposal without an authorized edit.
 
 2026-12-19 - The parser walkthrough now catches fixes that preserve zero but drop empty strings. The scripted review checks for a clean checkout and the original failing test before any approval.

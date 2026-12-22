@@ -110,6 +110,7 @@ class Session:
         self.original: dict[str, FileState | None] = {}
         self.written: dict[str, FileState] = {}
         self.created_dirs: list[Path] = []
+        self.replaced: dict[str, list[str]] = {}
         self.editable: frozenset[Path] | None = None
         self.green = False
         self.finished: tuple[str, str] | None = None
@@ -346,10 +347,48 @@ class Session:
             old = old.replace("\n", "\r\n")
             new = new.replace("\n", "\r\n")
         count = text.count(old)
+        name = file.relative_to(self.root).as_posix()
         if not old or count != 1:
-            raise ValueError(f"old must occur exactly once (found {count}).")
+            raise ValueError(f"old must occur exactly once (found {count})."
+                             + (self.edit_hint(name, text, old, new, count) if old else ""))
         self._write(file, text.replace(old, new).encode("utf-8"))
+        self.replaced.setdefault(name, []).append(old)
         return f"Edited {path}."
+
+    def edit_hint(self, name: str, text: str, old: str, new: str, count: int) -> str:
+        """Explain a failed match and show the file as it is now, so the model does not resend stale text."""
+        lines, wanted = text.splitlines(), old.splitlines()
+        if count:
+            starts, at = [], text.find(old)
+            while at >= 0 and len(starts) < 10:
+                starts.append(text.count("\n", 0, at) + 1)
+                at = text.find(old, at + 1)
+            return (f" It starts at lines {', '.join(map(str, starts))}. "
+                    "Include more surrounding lines in old so that it matches one place.")
+        if len(new.strip()) >= 12 and new in text:
+            at = text.count("\n", 0, text.index(new))
+            reason = " Your new text is already in the file, so this edit seems to be applied. Do not send it again."
+        else:
+            stale = any(old in earlier or earlier in old for earlier in self.replaced.get(name, []))
+            reason = (" An earlier edit already replaced this text. Do not send it again." if stale else
+                      " This text is not in the file.")
+            keys = {line.strip() for line in wanted if len(line.strip()) > 3}
+            hits = [line.strip() in keys for line in lines]
+            width = max(1, len(wanted))
+            score = sum(hits[:width])
+            best, at = score, 0
+            for i in range(1, len(lines)):
+                score += (hits[i + width - 1] if i + width - 1 < len(lines) else 0) - hits[i - 1]
+                if score > best:
+                    best, at = score, i
+            if not best:
+                return reason + " Use read_file, then copy old exactly from its output without line numbers."
+        stop = min(len(lines), at + min(40, max(len(wanted), len(new.splitlines()))) + 4)
+        start = max(0, at - 4)
+        shown = "\n".join(f"{i + 1}\t{lines[i]}" for i in range(start, stop))
+        return clip(f"{reason} Current lines {start + 1}-{stop} of {name}:\n{shown}\n"
+                    "Copy old exactly from these lines without line numbers, or call run_tests "
+                    "if the change is complete.", 4000)
 
     def run_tests(self) -> str:
         self.green = False

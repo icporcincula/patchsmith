@@ -86,3 +86,41 @@ def test_concurrent_edit_preserved(repo):
     (repo / "app.py").write_text("external")
     assert session.rollback()
     assert (repo / "app.py").read_text() == "external"
+
+
+def edit_error(session, old, new):
+    with pytest.raises(ValueError) as caught:
+        session.edit_file("app.py", old, new)
+    return str(caught.value)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_failed_edit_names_earlier_replacement_and_shows_current_lines(repo, newline):
+    body = "def first():\n    value = 1\n    return value\n\n\ndef second():\n    return 2\n"
+    (repo / "app.py").write_bytes(body.replace("\n", newline).encode())
+    session = Session(repo, "")
+    old = "    value = 1\n    return value\n"
+    session.edit_file("app.py", old, "    value = 10\n    return value\n")
+    before = (repo / "app.py").read_bytes()
+    again = edit_error(session, old, "    value = 10\n    return value\n")
+    assert "found 0" in again and "already in the file" in again and "2\t    value = 10" in again
+    stale = edit_error(session, old, "    value = 30\n    return value\n")
+    assert "earlier edit already replaced" in stale and "2\t    value = 10" in stale
+    assert (repo / "app.py").read_bytes() == before
+
+
+def test_failed_edit_shows_nearest_lines_or_asks_for_a_read(repo):
+    (repo / "app.py").write_text("x = 1\n" * 300 + "def target(a):\n    result = a + 1\n    return result\n")
+    session = Session(repo, "")
+    near = edit_error(session, "def target(a):\n    result = a + 2\n    return result\n", "pass\n")
+    assert "not in the file" in near and "302\t    result = a + 1" in near and len(near) <= 4100
+    assert "read_file" in edit_error(session, "nothing_like_this()\n", "pass\n")
+    many = edit_error(session, "x = 1\n", "x = 2\n")
+    assert "found 300" in many and "lines 1, 2, 3" in many
+
+
+def test_failed_edit_handles_empty_old_and_empty_file(repo):
+    (repo / "app.py").write_text("")
+    session = Session(repo, "")
+    assert edit_error(session, "", "x") == "old must occur exactly once (found 1)."
+    assert "not in the file" in edit_error(session, "value = 1\n", "")
