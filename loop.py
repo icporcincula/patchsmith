@@ -272,6 +272,9 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         from .aider_backend import run
         return run(session, client, task, budget, log, result, runtime)
     harness = os.environ.get("PS_HARNESS")
+    if session.editable is not None:
+        names = sorted(p.relative_to(session.root).as_posix() for p in session.editable)
+        task += "\nOnly edit these files: " + json.dumps(names) + ". Do not write reproduction scripts."
     if harness in ("v2", "v3", "v4", "v5", "v6"):
         task += _file_listing(session.root)
     if harness == "v4" and not getattr(session, "_gate_resume", None):
@@ -719,6 +722,8 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                     result["escalation_reason"] = escalation
                 status, reason, note = "error", "execution_error", str(exc)
             try:
+                if status == "done" and session.editable is not None and not session.has_edit():
+                    status, reason, note = "blocked", "no_target_change", "No net edit in an authorized file."
                 if before is not None:
                     changed, failures = session.restore_tests(before)
                     if changed:
@@ -829,6 +834,11 @@ def _implement(args, runtime=None):
         raise ValueError("PS_EDITOR must be native or aider.")
     if editor == "aider" and (mode != "propose" or runtime is not None):
         raise ValueError("Aider requires local proposal mode without experimental routing.")
+    strict = os.environ.get("PS_STRICT_FILES", "0")
+    if strict not in {"0", "1"}:
+        raise ValueError("PS_STRICT_FILES must be 0 or 1.")
+    if strict == "1" and (mode != "propose" or editor != "native"):
+        raise ValueError("PS_STRICT_FILES requires native proposal mode.")
     client = LocalModel(endpoint, model)
     client.cancelled = cancelled
     fallback = LocalModel(endpoint, fallback_model) if fallback_model is not None else None

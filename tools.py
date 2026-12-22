@@ -110,8 +110,29 @@ class Session:
         self.original: dict[str, FileState | None] = {}
         self.written: dict[str, FileState] = {}
         self.created_dirs: list[Path] = []
+        self.editable: frozenset[Path] | None = None
         self.green = False
         self.finished: tuple[str, str] | None = None
+
+    def restrict_edits(self, files):
+        """Pin a nonempty list of existing production files before the first turn."""
+        if not isinstance(files, list) or not files:
+            raise ValueError("PS_STRICT_FILES requires a nonempty files list.")
+        allowed = set()
+        for name in files:
+            if not isinstance(name, str) or not name or Path(name).anchor:
+                raise ValueError("Expected a repository-relative editable file.")
+            target = self.safe(name, write=True)
+            if not target.is_file():
+                raise ValueError(f"Editable file must already exist: {name}")
+            allowed.add(target)
+        self.editable = frozenset(allowed)
+
+    def has_edit(self):
+        if self.editable is None:
+            return bool(self.written)
+        return any(self.root / name in self.editable and state != self.original[name]
+                   and capture(self.safe(name, write=True)) == state for name, state in self.written.items())
 
     def path(self, name: str) -> Path:
         supplied = Path(name)
@@ -146,6 +167,8 @@ class Session:
                 raise Jail(f"Protected write target (.env* and .ssh/ are never written): {name}")
             if test_path(raw_relative) or test_path(relative):
                 raise Jail(f"Test files are read-only: {name}")
+            if self.editable is not None and resolved not in self.editable:
+                raise Jail(f"Outside editable files: {name}. Edit the specified source directly.")
             self.check_parents(raw)
             if linked(raw):
                 raise Jail(f"Writing through a link is refused: {name}")
@@ -361,7 +384,9 @@ class Session:
         self.verification_output = body
         self.verification_output_size = size
         self.test_exit_code = result.returncode
-        self.green = result.returncode == 0 and bool(self.written)
+        self.green = result.returncode == 0 and self.has_edit()
+        if self.editable is not None and result.returncode == 0 and not self.green:
+            body = b"No net edit in an authorized file. Implement the fix before finishing.\n" + body
         text = body + (b"\n[stderr]\n" + diagnostics if diagnostics else b"")
         return clip(f"exit {result.returncode}\n" + text.decode("utf-8", "replace"))
 

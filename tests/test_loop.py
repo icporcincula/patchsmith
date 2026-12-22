@@ -263,3 +263,41 @@ def test_compaction_resets_read_repeat_counts():
     loop._forget_read_repeats(calls)
     assert read not in calls and calls[edit] == 2
     assert calls[loop.READS] == 7 and calls[loop.WARNED] == 1
+
+
+def test_strict_rejects_reproducer_and_recovers(repo, monkeypatch, tmp_path):
+    monkeypatch.setenv("PS_STRICT_FILES", "1")
+    monkeypatch.setenv("PS_DATA_DIR", str(tmp_path / "proposals"))
+    repro = ("write_file", {"path": "reproduce_issue.py", "content": "print(1)"})
+    with scripted(repro, TEST, TEST, EDIT, TEST, FINISH) as (url, seen):
+        result = invoke(repo, url, mode="propose", files=["app.py"], test_command=test_command("-V"))
+    assert "Outside editable files" in seen[1]["messages"][-1]["content"]
+    assert "No net edit" in seen[2]["messages"][-1]["content"]
+    assert result["status"] == "done" and result["files_changed"] == ["app.py"]
+    assert not (repo / "reproduce_issue.py").exists()
+    assert (repo / "app.py").read_bytes() == b"value = 1\n"
+
+
+def test_strict_revert_does_not_auto_finish(repo, monkeypatch, tmp_path):
+    monkeypatch.setenv("PS_STRICT_FILES", "1")
+    monkeypatch.setenv("PS_DATA_DIR", str(tmp_path / "proposals"))
+    undo = ("edit_file", {"path": "app.py", "old": "2", "new": "1"})
+    with scripted(EDIT, undo, TEST, TEST, FINISH) as (url, seen):
+        result = invoke(repo, url, mode="propose", files=["app.py"], test_command=test_command("-V"))
+    assert len(seen) == 5
+    assert result["status"] == "blocked" and not result.get("patch_path")
+
+
+@pytest.mark.parametrize("files", [None, [], ["missing.py"], ["test_app.py"], ["../app.py"], [""]])
+def test_strict_files_fail_closed(repo, files):
+    from patchsmith_plugin.tools import Jail, Session
+    with pytest.raises((Jail, ValueError)):
+        Session(repo, "").restrict_edits(files)
+
+
+def test_strict_no_tests_requires_edit(repo, monkeypatch, tmp_path):
+    monkeypatch.setenv("PS_STRICT_FILES", "1")
+    monkeypatch.setenv("PS_DATA_DIR", str(tmp_path / "proposals"))
+    with scripted(FINISH) as (url, _):
+        result = invoke(repo, url, mode="propose", files=["app.py"])
+    assert result["status"] == "blocked" and not result.get("patch_path")

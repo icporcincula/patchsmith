@@ -117,6 +117,8 @@ def propose(root, client, task, turns, budget, command, keep, execute, editor="n
         session = Session(sandbox, command)
         session.editor = editor
         session.targets = files
+        if os.environ.get("PS_STRICT_FILES") == "1":
+            session.restrict_edits(files)
         if editor == "aider":
             record["targets"] = files
         result = execute(session, client, task, turns, budget, keep, log_dir=directory, **options)
