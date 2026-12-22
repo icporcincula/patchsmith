@@ -58,9 +58,10 @@ def main(argv):
     os.environ.pop("PYTEST_ADDOPTS", None)
     seen = Collector()
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        # An empty config beside the file keeps the checkout's pytest settings and conftest out.
+        # An empty config beside the file keeps the checkout's pytest settings and conftest out;
+        # confcutdir stops pytest from listing every parent folder, where a vanishing entry fails collection.
         code = pytest.main(["-q", "-p", "no:cacheprovider", "--noconftest", "-c", os.devnull,
-                            "--rootdir", str(target.parent), str(target)], plugins=[seen])
+                            "--rootdir", str(target.parent), "--confcutdir", str(target.parent), str(target)], plugins=[seen])
     for line in seen.failed:
         print(line)
     if seen.invalid or not (seen.passed or seen.failed) or code not in (0, 1):

@@ -78,6 +78,21 @@ def test_regression_runner_exit_codes(repo, tmp_path, body, code):
         assert "import app" not in run.stdout
 
 
+def test_regression_runner_lists_no_parent_folders(repo, tmp_path):
+    # A sibling deleted during a parent listing used to fail collection of a valid check.
+    check = tmp_path / "outside" / "test_issue.py"
+    check.parent.mkdir()
+    check.write_text("def test_a(): pass\n")
+    script = ("import os, sys; real = os.scandir; seen = []\n"
+              "os.scandir = lambda path='.': (seen.append(os.path.abspath(path)), real(path))[1]\n"
+              "sys.path.insert(0, sys.argv[1]); import regression_check\n"
+              "assert regression_check.main(sys.argv[2:]) == 0\n"
+              "parents = {str(p) for p in __import__('pathlib').Path(sys.argv[2]).resolve().parents[1:]}\n"
+              "assert not parents & set(seen), seen\n")
+    run = subprocess.run([sys.executable, "-B", "-c", script, str(ROOT), str(check)], cwd=repo, capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_regression_runner_refuses_a_file_inside_the_checkout(repo):
     (repo / "test_inside.py").write_text("def test_a(): assert False\n")
     run = subprocess.run([sys.executable, "-B", str(ROOT / "regression_check.py"), "test_inside.py"],
