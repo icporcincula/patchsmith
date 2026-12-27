@@ -44,6 +44,7 @@ def test_generated_case_gate(repo, tmp_path, monkeypatch, mode, finish_reason):
 def test_native_generated_case_recovery(repo, tmp_path, monkeypatch, correct):
     monkeypatch.setenv('PS_HARNESS', 'v5')
     monkeypatch.setenv('PS_VERIFICATION_GATE', '1')
+    monkeypatch.setenv('PS_VERIFICATION_RECOVERY', '1')
     monkeypatch.setenv('PS_CASE_CONTRACT', 'Print app.value with no newline')
     monkeypatch.setenv('PS_CASE_RUNNER', test_command('-B', '-c', 'import app; print(app.value,end="")'))
     class Client:

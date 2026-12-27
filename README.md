@@ -10,7 +10,7 @@ Ask Codex, Claude Code or Hermes for a small fix. A local model edits an isolate
 
 For a bounded native proposal, set `PS_STRICT_FILES=1` and pass the exact existing source paths in `files`. This restricts native writes to those files and requires a net edit before success. It does not sandbox the configured test command or prove the edit solves the issue. Keep independent regression tests. With the option off, native file hints retain their usual behavior.
 
-The opt-in [completion verification gate](docs/verification-gate.md) allows one bounded native correction using failed-check feedback.
+The opt-in [completion verification gate](docs/verification-gate.md) checks a patch before it is returned. One bounded correction using failed-check feedback is available with `PS_VERIFICATION_RECOVERY=1` and is off by default.
 
 **Local execution is opt-in.** Set `PS_ROUTER_MODE=local` before starting your host. Otherwise the host keeps the task and Patchsmith makes no model call. Patchsmith never selects a hosted fallback. Only use trusted projects and test commands. Checkout isolation does not sandbox test code.
 

@@ -124,16 +124,12 @@ def test_gate_scripted_completion(repo, monkeypatch, automatic, expected):
 
 @pytest.mark.parametrize("automatic", [True, False])
 @pytest.mark.parametrize("correct", [True, False])
-@pytest.mark.parametrize("recovery", [None, "1"])
-def test_bounded_gate_recovery(repo, monkeypatch, automatic, correct, recovery):
+def test_bounded_gate_recovery(repo, monkeypatch, automatic, correct):
     from test_loop import EDIT, FINISH, STATUS, TEST, invoke, scripted
     monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
     monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command(
         "-B", "-c", "import app; assert app.value == 3"))
-    if recovery is None:
-        monkeypatch.delenv("PS_VERIFICATION_RECOVERY", raising=False)
-    else:
-        monkeypatch.setenv("PS_VERIFICATION_RECOVERY", recovery)
+    monkeypatch.setenv("PS_VERIFICATION_RECOVERY", "1")
     completion = (TEST, STATUS) if automatic else (FINISH,)
     repair = ("edit_file", {"path": "app.py", "old": "2", "new": "3"})
     steps = (EDIT, *completion, *((repair,) if correct else ()), FINISH)
@@ -149,6 +145,7 @@ def test_bounded_gate_recovery(repo, monkeypatch, automatic, correct, recovery):
 @pytest.mark.parametrize("limit", ["turns", "tokens"])
 def test_gate_does_not_reset_exhausted_budget(repo, tmp_path, monkeypatch, limit):
     monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
+    monkeypatch.setenv("PS_VERIFICATION_RECOVERY", "1")
     monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command(
         "-B", "-c", "import app; assert app.value == 3"))
     monkeypatch.setenv("PS_BUDGET_MODE", "cumulative")
@@ -173,6 +170,7 @@ def test_recovery_keeps_live_context_and_turns(repo, monkeypatch):
     monkeypatch.setenv("PS_CTX_MODE", "model")
     monkeypatch.setenv("PS_BUDGET_MODE", "context")
     monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
+    monkeypatch.setenv("PS_VERIFICATION_RECOVERY", "1")
     monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command(
         "-B", "-c", "import app; assert app.value == 3"))
     original = loop.run_loop
@@ -220,11 +218,14 @@ def test_explicit_finish_closes_native_tool_history(repo, tmp_path, monkeypatch)
     assert (repo / "app.py").read_bytes() == b"value = 1\n"
 
 
-@pytest.mark.parametrize("value", ["0", "false", "", "invalid", "true", " 1", "01"])
+@pytest.mark.parametrize("value", [None, "0", "false", "", "invalid", "true", " 1", "01"])
 def test_disabled_recovery_blocks(repo, monkeypatch, value):
     from test_loop import EDIT, FINISH, invoke, scripted
     monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
-    monkeypatch.setenv("PS_VERIFICATION_RECOVERY", value)
+    if value is None:
+        monkeypatch.delenv("PS_VERIFICATION_RECOVERY", raising=False)
+    else:
+        monkeypatch.setenv("PS_VERIFICATION_RECOVERY", value)
     monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command(
         "-B", "-c", "import app; assert app.value == 3"))
     with scripted(EDIT, FINISH) as (url, seen):
