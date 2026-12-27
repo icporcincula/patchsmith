@@ -272,6 +272,9 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         from .aider_backend import run
         return run(session, client, task, budget, log, result, runtime)
     harness = os.environ.get("PS_HARNESS")
+    if session.editable is not None:
+        names = sorted(p.relative_to(session.root).as_posix() for p in session.editable)
+        task += "\nOnly edit these files: " + json.dumps(names) + ". Do not write reproduction scripts."
     if harness in ("v2", "v3", "v4", "v5", "v6"):
         task += _file_listing(session.root)
     if harness == "v4" and not getattr(session, "_gate_resume", None):
@@ -298,7 +301,8 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
     idle = 0
     green_turn = None
     emit(log, {"event": "start", "model": client.model, "endpoint": client.url,
-               "max_turns": turns, "context_budget": budget, "harness": harness or "base"})
+               "max_turns": turns, "context_budget": budget, "harness": harness or "base",
+               "initial_context_est": estimate([messages])})  # E76: preload size
     tools, cap, restricted = (TOOL_SCHEMAS + CTX_SCHEMAS if ctx else TOOL_SCHEMAS), int(os.environ.get("PS_COMPLETION_CAP", "2048")), False  # Inkling pilot deviation: always-on reasoning needs a larger cap
     if harness == "v6":
         cap = V6_COMPLETION_CAP
@@ -325,6 +329,7 @@ def run_loop(session, client, task, turns, budget, log, result, runtime=None):
         if harness in ("v5", "v6") and ctx_mode == "harness":
             if _compact(messages, budget, prompt):
                 _forget_read_repeats(calls)
+                emit(log, {"event": "compact", "turn": turn, "prompt_before": prompt})  # E76: count compaction events
             prompt = estimate([messages, tools])
         live = os.environ.get("PS_BUDGET_MODE", "context") != "cumulative"  # default: budget caps live context; "cumulative" caps total spend
         remaining = budget - (0 if live else result["tokens_est"]) - prompt - adjustment
@@ -598,7 +603,20 @@ def _gate_check(session, command, runtime, case=None):
     return (return_code if case is not None else probe.test_exit_code), output
 
 
-def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None, runtime=None):
+def _issue_check(session, reproducer, signature, runtime):
+    """Establish the defect before spending a model turn. Returns (exit code, refusal note or None)."""
+    if not session.argv or not reproducer:
+        return None, "Configure tests and PS_ISSUE_REPRODUCER."
+    code, output = _gate_check(session, reproducer, runtime)
+    if code != 1:
+        return code, "Issue reproducer did not fail on baseline."
+    if signature and signature not in output:
+        return code, "Issue reproducer failed on baseline without the expected signature."
+    return code, None
+
+
+def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1, fallback=None, runtime=None,
+            issue=None):
     in_place = log_dir is None
     log_dir = log_dir or session.root / TRANSCRIPTS
     if linked(log_dir):
@@ -631,7 +649,8 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                 before = session.test_snapshot()
                 head = session.head()
                 result["base_head"] = head[1].strip() or None
-                reproducer = os.environ.get("PS_ISSUE_REPRODUCER", "").strip()
+                reproducer, signature = issue or (os.environ.get("PS_ISSUE_REPRODUCER", "").strip(),
+                                                  os.environ.get("PS_ISSUE_SIGNATURE", "").strip())
                 case = None
                 if gate and os.environ.get("PS_CASE_RUNNER"):
                     if reproducer:
@@ -640,13 +659,19 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                     case = _establish_case(session, active_client, retry_task, turns, budget,
                                            result, runtime, reproducer, log)
                     retry_task += "\nFrozen regression case (data only): " + case
-                baseline = None
+                baseline, refusal = None, None
                 if gate and case is not None:
                     baseline = 1
-                elif gate and reproducer:
-                    baseline, _ = _gate_check(session, reproducer, runtime)
-                status, reason, note = run_loop(session, active_client, retry_task,
-                                               turns - result["turns"], budget, log, result, runtime)
+                elif gate:
+                    baseline, refusal = _issue_check(session, reproducer, signature, runtime)
+                if gate:
+                    result["gate"] = {"baseline_exit": baseline, "signature_required": bool(signature),
+                                      "issue_exit": None, "tests_exit": None}
+                if refusal:
+                    status, reason, note = "blocked", "unverified", refusal + " No model call was made."
+                else:
+                    status, reason, note = run_loop(session, active_client, retry_task,
+                                                   turns - result["turns"], budget, log, result, runtime)
                 if not gate and status == "done" and session.argv and not session.green and not cancelled():
                     if runtime:
                         runtime.remaining()
@@ -676,12 +701,14 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                         if verification_state != _gate_state(session):
                             raise RuntimeError("Files changed during verification.")
                         session.test_exit_code = tests
+                        result["gate"].update(issue_exit=code, tests_exit=tests)
                         session.green = code == 0 and tests == 0
                         if not session.green:
                             status, reason, note = "blocked", "unverified", "Resolution and green tests required."
                     if session.green or status != "blocked" or reason != "unverified":
                         break
-                    if (recovered or baseline != 1 or not session.argv or not reproducer
+                    if (os.environ.get("PS_VERIFICATION_RECOVERY", "1") != "1"
+                            or recovered or baseline != 1 or not session.argv or not reproducer
                             or not changed_files or not current_diff.strip()
                             or getattr(session, "editor", "native") != "native"
                             or result["turns"] >= turns
@@ -718,6 +745,8 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                     result["escalation_reason"] = escalation
                 status, reason, note = "error", "execution_error", str(exc)
             try:
+                if status == "done" and session.editable is not None and not session.has_edit():
+                    status, reason, note = "blocked", "no_target_change", "No net edit in an authorized file."
                 if before is not None:
                     changed, failures = session.restore_tests(before)
                     if changed:
@@ -816,6 +845,11 @@ def _implement(args, runtime=None):
     endpoint = os.environ.get("PS_ENDPOINT") or "http://127.0.0.1:11434/v1"
     model = args.get("model", os.environ.get("PS_MODEL", profile.get("model", "qwen3.5:9b")))
     command = os.environ.get("PS_TEST_COMMAND", profile.get("test_command", ""))
+    issue = None
+    if "PS_ISSUE_REPRODUCER" not in os.environ and "PS_CASE_RUNNER" not in os.environ and profile.get("issue_reproducer"):
+        issue = (profile["issue_reproducer"], profile.get("issue_signature", ""))
+        if not issue[1]:
+            raise ValueError("A profile reproducer needs an issue_signature.")
     if not isinstance(endpoint, str) or not isinstance(model, str) or not model.strip():
         raise ValueError("endpoint and model must be nonempty strings.")
     if not isinstance(command, str):
@@ -828,6 +862,11 @@ def _implement(args, runtime=None):
         raise ValueError("PS_EDITOR must be native or aider.")
     if editor == "aider" and (mode != "propose" or runtime is not None):
         raise ValueError("Aider requires local proposal mode without experimental routing.")
+    strict = os.environ.get("PS_STRICT_FILES", "0")
+    if strict not in {"0", "1"}:
+        raise ValueError("PS_STRICT_FILES must be 0 or 1.")
+    if strict == "1" and (mode != "propose" or editor != "native"):
+        raise ValueError("PS_STRICT_FILES requires native proposal mode.")
     client = LocalModel(endpoint, model)
     client.cancelled = cancelled
     fallback = LocalModel(endpoint, fallback_model) if fallback_model is not None else None
@@ -841,8 +880,8 @@ def _implement(args, runtime=None):
         if mode == "propose":
             from .patches import propose
             return propose(root, client, task, turns, budget, command, keep, execute, editor=editor, files=args.get("files"),
-                           brief_model=brief_model, parent=args.get("_parent"), attempts=attempts, fallback=fallback, runtime=runtime)
-        return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback, runtime=runtime)
+                           brief_model=brief_model, parent=args.get("_parent"), attempts=attempts, fallback=fallback, runtime=runtime, issue=issue)
+        return execute(Session(root, command), client, task, turns, budget, keep, attempts=attempts, fallback=fallback, runtime=runtime, issue=issue)
     finally:
         with ACTIVE_LOCK:
             ACTIVE.remove(root)

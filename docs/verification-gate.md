@@ -8,6 +8,19 @@ Checks run inside the verification exception boundary, before test restoration a
 
 Offline coverage: explicit/automatic finishes, missing evidence, always-green baseline, genuine repair, stale green results, empty edits, and infrastructure exit failures. No model or GPU runs are required.
 
+The baseline check runs before the first model request. A missing, already-green or erroring check stops the attempt with zero model turns. Set `PS_ISSUE_SIGNATURE` to text the baseline output must contain, so a failure for another reason does not count. Results include a `gate` object with the baseline, issue and test exit codes.
+
+`python -B regression_check.py /outside/the/checkout/test_issue.py` is a ready-made reproducer for pytest files. It exits 1 only when test bodies failed, 0 only when every test passed and 3 for collection errors, fixture errors, skips and empty files. It prints exception messages, never source, and refuses a file inside the checkout. Keep the file outside so the model cannot read or change it. With `PS_VERIFICATION_RECOVERY=1`, failed-check output is shown to the model once. Use `0` when the check must stay independent of the model.
+
+A host started without `PS_*` variables, such as a desktop app, reads owner defaults from `settings.json` in the data directory (`~/.patchsmith` for Codex and Claude Code). The process environment wins. Commands are refused there. Set them per project from this folder, using the same data directory as the host:
+
+```powershell
+$env:PS_DATA_DIR = "$HOME\.patchsmith"
+python -B profile_cli.py C:\path\project --test-command "python -B -m pytest -q" --issue-reproducer "python -B C:\patchsmith\regression_check.py C:\checks\test_issue.py" --issue-signature "AssertionError: zero was dropped"
+```
+
+A profile is read for each task, so no restart is needed. Rerun without the issue options to clear them. A reproducer left over from a fixed issue is already green and stops the next task.
+
 ## Example for a Python project
 
 Choose a focused regression test that already exists in the checkout and fails for the reported defect. Run both commands from the checkout root. For example, in PowerShell, replace the test selector with your own before starting Patchsmith.
@@ -56,3 +69,9 @@ Windows runners must read stdin and write stdout as bytes, for example `sys.stdi
 ## Stage 1: blind expectation agreement
 
 See the README independent generated expectations section for `PS_CASE_VERIFY=1`. Agreement is required before baseline execution. Disagreement and malformed predictions consume the existing `PS_CASE_ATTEMPTS` allowance; transport errors and exhausted budgets fail closed. This uses a fresh request to the same model, not an independent correctness oracle. Contracts must not contain owner answers.
+
+## Independent recovery control (2026-12-20)
+
+Stock v5: leave PS_VERIFICATION_GATE unset. Trusted verification alone: set PS_VERIFICATION_GATE=1 and PS_VERIFICATION_RECOVERY=0. Trusted verification with one bounded native recovery: set both to 1. Recovery defaults to 1 for compatibility; any other explicit value disables recovery. This control never enables the gate or relaxes verification, rollback, turn or token limits. Configure the trusted owner reproducer and tests as above.
+
+Codex MCP startup normalizes empty PS_* environment values to unset for host templating compatibility. An empty recovery value therefore uses the enabled default through that entry point; use explicit `0` to disable it. Direct execution treats an explicit empty value as disabled. Explicit `0` and `1` survive host normalization. Manifest forwarding is configured, but actual desktop host forwarding still requires a live host check.

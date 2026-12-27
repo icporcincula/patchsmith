@@ -2,6 +2,16 @@
 
 ## Current
 
+2026-12-27 - Merged the local verification work into `main`, plus two leftovers from the E39 router branch: compaction events in run logs and an opt-in, uncalibrated router stall signal (`PS_ROUTER_STALL_SECONDS`, off by default). The router branch's held-out tasks and reference answers remain unpublished. In a [50-case repeat](https://github.com/icporcincula/porsync-research/tree/33611bf/docs/small-evals/trusted-recovery-repeat-2026-12-27), recovery added no passing returns over the gate alone, so set `PS_VERIFICATION_RECOVERY=0` with the gate. The code default is unchanged.
+
+2026-12-22 - `regression_check.py` no longer lists the folders above the check file. A temporary folder deleted during that listing made valid checks fail collection.
+
+2026-12-22 - Not released. The verification gate now checks the reproducer before any model turn and can require a failure signature. Added `regression_check.py`, per-project reproducers, startup `settings.json` defaults and forwarding for `PS_STRICT_FILES` and `PS_ISSUE_SIGNATURE`. Behavior with the gate off is unchanged.
+
+2026-12-22 - A failed `edit_file` match now says whether an earlier edit already replaced the text and shows the current lines.
+
+2026-12-22 - Added opt-in strict file scope for native proposals. Green tests alone cannot complete a strict proposal without an authorized edit.
+
 2026-12-19 - The parser walkthrough now catches fixes that preserve zero but drop empty strings. The scripted review checks for a clean checkout and the original failing test before any approval.
 
 2026-12-19 - Pinned the desktop walkthrough to [v0.4.0-alpha.2](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.2) (`00e3f91`). Documented Codex reinstalls and cache checks. Reserved `0.4.0-alpha.3` for the next JSON plugin packages and added release checks. No change to the published tags or Hermes catalog.
@@ -90,3 +100,9 @@ Record explicit-finish context groups and answer trailing tool calls as skipped 
 - Added opt-in `PS_CASE_VERIFY=1` blind expectation agreement before generated
   cases may reach the runner, with bounded regeneration and shared budgets.
   Defaults remain unchanged; stage 1 has no benchmark, merge or release.
+
+## 2026-12-20
+- Add independent PS_VERIFICATION_RECOVERY control; preserve the existing default and bounded safety checks.
+
+- 2026-12-20: Expand offline recovery regressions for unset/explicit enabled settings, invalid values and Codex manifest forwarding; document empty host environment normalization.
+- Fix Claude plugin forwarding of PS_VERIFICATION_RECOVERY so explicit 0/1 reaches the MCP process.

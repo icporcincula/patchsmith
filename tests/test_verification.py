@@ -28,9 +28,12 @@ def test_verification_distinguishes_unconfigured_and_passed(repo, tmp_path, monk
 def test_gate_rejects_empty_and_unconfigured(repo, tmp_path, monkeypatch):
     monkeypatch.setenv('PS_VERIFICATION_GATE', '1')
     monkeypatch.setattr(loop, 'run_loop', lambda *args: ('done', None, 'Done'))
-    result = loop.execute(Session(repo, ''), Client(), 'Edit', 2, 1000, False, log_dir=tmp_path)
+    failing = test_command('-B', '-c', 'import app; assert app.value == 2')
+    monkeypatch.setenv('PS_ISSUE_REPRODUCER', failing)
+    result = loop.execute(Session(repo, failing), Client(), 'Edit', 2, 1000, False, log_dir=tmp_path)
     assert result['status'] == 'blocked'
     assert result['reason'] == 'empty_patch'
+    monkeypatch.delenv('PS_ISSUE_REPRODUCER')
 
     def edit(session, *args):
         session.write_file('app.py', 'value = 2\n')
@@ -121,11 +124,16 @@ def test_gate_scripted_completion(repo, monkeypatch, automatic, expected):
 
 @pytest.mark.parametrize("automatic", [True, False])
 @pytest.mark.parametrize("correct", [True, False])
-def test_bounded_gate_recovery(repo, monkeypatch, automatic, correct):
+@pytest.mark.parametrize("recovery", [None, "1"])
+def test_bounded_gate_recovery(repo, monkeypatch, automatic, correct, recovery):
     from test_loop import EDIT, FINISH, STATUS, TEST, invoke, scripted
     monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
     monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command(
         "-B", "-c", "import app; assert app.value == 3"))
+    if recovery is None:
+        monkeypatch.delenv("PS_VERIFICATION_RECOVERY", raising=False)
+    else:
+        monkeypatch.setenv("PS_VERIFICATION_RECOVERY", recovery)
     completion = (TEST, STATUS) if automatic else (FINISH,)
     repair = ("edit_file", {"path": "app.py", "old": "2", "new": "3"})
     steps = (EDIT, *completion, *((repair,) if correct else ()), FINISH)
@@ -210,3 +218,33 @@ def test_explicit_finish_closes_native_tool_history(repo, tmp_path, monkeypatch)
     assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == ["finish", "late"]
     assert 1 in ctx.turns
     assert (repo / "app.py").read_bytes() == b"value = 1\n"
+
+
+@pytest.mark.parametrize("value", ["0", "false", "", "invalid", "true", " 1", "01"])
+def test_disabled_recovery_blocks(repo, monkeypatch, value):
+    from test_loop import EDIT, FINISH, invoke, scripted
+    monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
+    monkeypatch.setenv("PS_VERIFICATION_RECOVERY", value)
+    monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command(
+        "-B", "-c", "import app; assert app.value == 3"))
+    with scripted(EDIT, FINISH) as (url, seen):
+        result = invoke(repo, url, test_command=test_command("-B", "-c", "pass"), max_turns=10)
+    assert result["status"] == "blocked"
+    assert result["turns"] == 2
+    assert not any("Completion verification failed" in str(r) for r in seen)
+
+
+def test_recovery_is_forwarded_by_codex_manifest():
+    import json
+    from pathlib import Path
+
+    manifest = json.loads((Path(__file__).resolve().parents[1] / ".mcp.json").read_text())
+    assert "PS_VERIFICATION_RECOVERY" in manifest["mcpServers"]["patchsmith"]["env_vars"]
+
+
+def test_recovery_is_forwarded_by_claude_manifest():
+    import json
+    from pathlib import Path
+
+    manifest = json.loads((Path(__file__).resolve().parents[1] / ".claude-plugin/plugin.json").read_text())
+    assert manifest["mcpServers"]["patchsmith"]["env"]["PS_VERIFICATION_RECOVERY"] == "${PS_VERIFICATION_RECOVERY:-}"
