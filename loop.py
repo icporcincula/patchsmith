@@ -707,7 +707,7 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                             status, reason, note = "blocked", "unverified", "Resolution and green tests required."
                     if session.green or status != "blocked" or reason != "unverified":
                         break
-                    if (os.environ.get("PS_VERIFICATION_RECOVERY", "1") != "1"
+                    if (os.environ.get("PS_VERIFICATION_RECOVERY") != "1"
                             or recovered or baseline != 1 or not session.argv or not reproducer
                             or not changed_files or not current_diff.strip()
                             or getattr(session, "editor", "native") != "native"
