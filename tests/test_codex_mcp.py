@@ -55,6 +55,26 @@ def test_codex_stdio_proposes_verified_patch_without_editing_checkout(repo, tmp_
     assert (repo / "app.py").read_bytes() == b"value = 1\n"
 
 
+def test_proposal_only_guidance_reaches_the_host_and_keeps_explicit_apply(repo, tmp_path):
+    root = Path(__file__).resolve().parents[1]
+
+    async def connect():
+        params = StdioServerParameters(command=sys.executable, args=["-B", str(root / "codex_mcp.py")],
+                                       env={**os.environ, "PS_DATA_DIR": str(tmp_path / "data")})
+        async with stdio_client(params) as streams:
+            async with ClientSession(*streams) as session:
+                return (await session.initialize()).instructions
+
+    instructions = asyncio.run(asyncio.wait_for(connect(), timeout=30))
+    skill = (root / "skills/delegate/SKILL.md").read_text(encoding="utf-8")
+    for text in (instructions, skill):
+        assert "do not apply it, offer to apply it or suggest applying it next" in text.lower()
+        assert "suggested by the host app is not approval" in text
+    # The explicit path stays: approval of a concrete diff, then a separate apply.
+    assert "get explicit approval before applying it separately" in instructions
+    assert "Obtain approval of the concrete diff before applying it." in skill
+
+
 def test_default_comparison_hands_back_without_model_calls(repo, tmp_path):
     from test_proposals import snapshot
 

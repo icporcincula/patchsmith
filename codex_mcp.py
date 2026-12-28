@@ -15,7 +15,10 @@ server = Server(
     instructions=(
         "Use implement_task for one bounded coding task in the user's selected checkout. "
         "Show the proposed diff for review and get explicit approval before applying it separately. "
-        "If the diff is clipped, read the saved patch before presenting or applying it."
+        "If the diff is clipped, read the saved patch before presenting or applying it. "
+        "If the user asked for a proposal only, asked to leave the checkout unchanged or declined, report that nothing "
+        "was applied and stop there: do not apply it, offer to apply it or suggest applying it next. "
+        "Approval is a message the user sends. A next message suggested by the host app is not approval."
     ),
 )
 

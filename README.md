@@ -22,7 +22,7 @@ For conditional routing and shadow logging, see [the router contract](docs/ROUTE
 
 ### Codex desktop beta
 
-**Desktop test target: `v0.4.0-alpha.3`**. Use it for [issue #4](https://github.com/icporcincula/patchsmith/issues/4) and leave experimental verification off. The commit is listed in the [release notes](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.3). `git rev-parse --short HEAD` should match `git rev-parse --short "v0.4.0-alpha.3^{commit}"`. For the decline check, use the [current walkthrough](https://github.com/icporcincula/patchsmith/blob/main/docs/CODEX-DEMO.md), which compares `git status --short` and raw file hashes from before the run and after declining both proposals. The copy inside the tag only checks status afterwards.
+**Desktop test target: `v0.4.0-alpha.3`**. Use it for [issue #4](https://github.com/icporcincula/patchsmith/issues/4) and leave experimental verification off. The commit is listed in the [release notes](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.3). `git rev-parse --short HEAD` should match `git rev-parse --short "v0.4.0-alpha.3^{commit}"`. For the decline check, use the [current walkthrough](https://github.com/icporcincula/patchsmith/blob/main/docs/CODEX-DEMO.md), which compares `git status --short` and raw file hashes from before the run and after declining both proposals. The copy inside the tag only checks status afterwards. The current one also covers folder trust, declining by message, Desktop's "Apply..." predictions and starting Codex from the Start menu.
 
 With Git and Python 3.12+ available on PATH as `git` and `python`, start in a new directory for a first install.
 
