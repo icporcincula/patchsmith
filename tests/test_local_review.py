@@ -54,6 +54,7 @@ def test_local_review_walkthrough(repo, tmp_path, monkeypatch, approve):
     source.write_bytes(original.replace(b"if x]", b"if x or x == 0]"))
     assert run_parser().stderr == failure.stderr
     source.write_bytes(original)
+    os.utime(source, (1_700_000_000, 1_700_000_000))  # make the index entry stale every time, not only across a second
     before = snapshot(repo)
 
     async def review(url):
@@ -101,7 +102,9 @@ def test_local_review_walkthrough(repo, tmp_path, monkeypatch, approve):
                   models=["small"]) as (url, seen):
         first, second = asyncio.run(asyncio.wait_for(review(url), timeout=40))
     assert len(seen) == 5
-    assert not subprocess.check_output(["git", "status", "--short"], cwd=repo)
+    # Plain status rewrites .git/index when setup crossed a second boundary, which changes the snapshot.
+    assert not subprocess.check_output(["git", "--no-optional-locks", "status", "--short"], cwd=repo)
+    assert snapshot(repo) == before
     if not approve:
         declined = run_parser()
         assert (declined.returncode, declined.stderr) == (failure.returncode, failure.stderr)

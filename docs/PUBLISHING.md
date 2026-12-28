@@ -20,7 +20,7 @@ python -B -m pytest tests/test_release.py -q
 Remove-Item Env:PATCHSMITH_RELEASE_TAG
 ```
 
-Tag CI repeats this check. Publish only after both OS checks pass. Verify a fresh install and a reinstall in a disposable Codex profile. Copy the tested commands and resolved SHA into the release notes and update the tester issue.
+Tag CI repeats this check. Publish only after both OS checks pass. Verify a fresh install and a reinstall in a disposable Codex profile (`CODEX_HOME`), then a fresh install in a disposable Claude Code profile (`CLAUDE_CONFIG_DIR`). Run each README command exactly as written; the Claude Code marketplace source must be `./`, not `.`. Both hosts must show the tag's version. In the release PR, change the README version table row `main`, unreleased to the new tag. Copy the tested commands and resolved SHA into the release notes and update the tester issue.
 
 ## Pin the Hermes catalog entry
 

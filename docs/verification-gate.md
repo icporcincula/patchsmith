@@ -8,7 +8,9 @@ Checks run inside the verification exception boundary, before test restoration a
 
 Offline coverage: explicit/automatic finishes, missing evidence, always-green baseline, genuine repair, stale green results, empty edits, and infrastructure exit failures. No model or GPU runs are required.
 
-The baseline check runs before the first model request. A missing, already-green or erroring check stops the attempt with zero model turns. Set `PS_ISSUE_SIGNATURE` to text the baseline output must contain, so a failure for another reason does not count. Results include a `gate` object with the baseline, issue and test exit codes.
+The baseline check runs before the first model request. A missing, already-green or erroring check stops the attempt with zero model turns. Set `PS_ISSUE_SIGNATURE` to text the baseline output must contain, so a failure for another reason does not count. Results include a `gate` object with the baseline, issue and test exit codes. A refusal note names which check failed. It never quotes the check or its output.
+
+`task_preflight` resolves these settings with the same code as the gate. It reports `needs_setup` and the reason for a runner without a contract, a contract over 8,000 characters, a runner combined with a reproducer, an invalid `PS_CASE_VERIFY` or `PS_CASE_ATTEMPTS`, and a profile reproducer without a signature. An empty `PS_ISSUE_REPRODUCER` or `PS_CASE_RUNNER` in the environment still hides the project profile, so unset it instead. The Codex and Claude Code server drops empty values at startup.
 
 `python -B regression_check.py /outside/the/checkout/test_issue.py` is a ready-made reproducer for pytest files. It exits 1 only when test bodies failed, 0 only when every test passed and 3 for collection errors, fixture errors, skips and empty files. It prints exception messages, never source, and refuses a file inside the checkout. Keep the file outside so the model cannot read or change it. With `PS_VERIFICATION_RECOVERY=1`, failed-check output is shown to the model once. Use `0` when the check must stay independent of the model.
 

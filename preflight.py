@@ -10,7 +10,7 @@ from http.client import HTTPException
 from .guards import check_workdir, data_root
 from .llm import local_url, model_listed
 from .router import execution_mode
-from .loop import positive
+from .loop import gate_settings, positive, profile_issue
 from .profiles import load as load_profile
 
 
@@ -33,9 +33,16 @@ def inspect(workdir):
         checks["test_executable_found"] = bool(shutil.which(executable))
     checks["model_listed"] = None
     gate = os.environ.get("PS_VERIFICATION_GATE") == "1"
+    issue_note = "Set a reproducer and signature for this task. The gate refuses to start without them."
     if gate:
-        checks["issue_check_configured"] = bool(
-            os.environ.get("PS_ISSUE_REPRODUCER") or os.environ.get("PS_CASE_RUNNER") or profile.get("issue_reproducer"))
+        try:
+            reproducer, _, runner = gate_settings(profile_issue(profile))
+            checks["issue_check_configured"] = bool(reproducer or runner)
+            if not checks["issue_check_configured"] and profile.get("issue_reproducer"):
+                issue_note = ("An empty PS_ISSUE_REPRODUCER or PS_CASE_RUNNER hides the project profile's reproducer. "
+                              "Unset it.")
+        except ValueError as exc:
+            checks["issue_check_configured"], issue_note = False, str(exc)
     if mode in {"frontier-only", "shadow"}:
         note = "Tasks return to the host. Set PS_ROUTER_MODE=local before launch for local proposals."
     else:
@@ -51,7 +58,7 @@ def inspect(workdir):
             elif not checks["test_executable_found"]:
                 note = "Set PS_TEST_COMMAND to a trusted command available on PATH."
             elif not checks.get("issue_check_configured", True):
-                note = "Set a reproducer and signature for this task. The gate refuses to start without them."
+                note = issue_note
             else:
                 note = "Model listed. Generation and tests have not run."
                 if mode == "route":

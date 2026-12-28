@@ -38,6 +38,13 @@ def test_release_identity():
         assert "git rev-parse --short HEAD" in commands
         assert "codex plugin add patchsmith@patchsmith-local --json" in commands
 
+    # Claude Code rejects a bare "." as a marketplace source.
+    claude = readme.split("### Claude Code")[1].split("### Hermes")[0]
+    assert re.findall(r"^claude plugin marketplace add (.+)$", readme, re.M) == ["./"]
+    assert "claude plugin install patchsmith@patchsmith-local" in claude
+    row = rf"^\| (?:`main`, unreleased|`v{re.escape(version)}`) \| `{re.escape(version)}` \| `{re.escape(version)}` \|$"
+    assert re.search(row, claude, re.M), "Show the current manifest version in the README version table"
+
     release = os.environ.get("PATCHSMITH_RELEASE_TAG")
     if os.environ.get("GITHUB_REF_TYPE") == "tag":
         release = os.environ["GITHUB_REF_NAME"]

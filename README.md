@@ -84,9 +84,19 @@ Same MCP server and tools as Codex (`implement_task`, `queue_task`, `task_status
 
 ```sh
 python -m pip install -r requirements-codex.txt
-claude plugin marketplace add .
+claude plugin marketplace add ./
 claude plugin install patchsmith@patchsmith-local
 ```
+
+Keep the `./`. Claude Code rejects a bare `.` with "Invalid marketplace source format", and the README inside the `v0.4.0-alpha.2` tag still shows the bare form.
+
+| Source | Codex shows | Claude Code shows |
+|---|---|---|
+| `v0.4.0-alpha.1` | `0.2.0` | `0.3.0` |
+| `v0.4.0-alpha.2` | `0.2.0` | `0.3.0` |
+| `main`, unreleased | `0.4.0-alpha.3` | `0.4.0-alpha.3` |
+
+Published tags keep the numbers they shipped with. From alpha.3 both hosts show the tag's version. `main` is ahead of the released alpha and can still change under the same number, so check the commit when you report a problem.
 
 Set `PS_ROUTER_MODE=local`, `PS_ENDPOINT`, `PS_MODEL` and `PS_TEST_COMMAND` in the environment you launch `claude` from; unset or empty values fall back to the defaults (Ollama on `127.0.0.1:11434`, `qwen3.5:9b`). Proposals are saved under `~/.patchsmith/proposals/`; Claude Code applies an approved patch itself after checking the saved hash.
 
@@ -110,7 +120,7 @@ You need a local OpenAI-compatible server with a tool-calling model, for example
 | `PS_MAX_TURNS` | `25` | Model turns per task (hard cap 60) |
 | `PS_CTX_BUDGET` | `24000` | Approximate token budget for the whole run |
 | `PS_TEST_COMMAND` | none | Owner-set test command; the model can only run it, never choose it |
-| `PS_ENV_PASSTHROUGH` | none | Comma-separated extra variable names forwarded to test and git subprocesses (they otherwise get a minimal environment: PATH, HOME, LANG, TMPDIR, SYSTEMROOT/PATHEXT) |
+| `PS_ENV_PASSTHROUGH` | none | Comma-separated extra variable names forwarded to test and git subprocesses (they otherwise get a minimal environment: PATH, HOME, LANG, TMPDIR, SYSTEMROOT/PATHEXT). On Windows, add `APPDATA` if tests read data stored there, such as NLTK corpora |
 
 `PS_MODEL`, `PS_MAX_TURNS` and `PS_CTX_BUDGET` can also be passed as tool arguments; `PS_ENDPOINT` and `PS_TEST_COMMAND` are owner-only. If Hermes runs in WSL and Ollama on Windows, point `PS_ENDPOINT` at the Windows host address.
 
