@@ -2,7 +2,7 @@
 
 Ask Codex, Claude Code or Hermes for a small fix. A local model edits an isolated copy, runs the test command you choose and returns a diff. You can request a revision or decline the change while your working tree stays clean.
 
-[Experimental release](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.2) · [Install](#install) · [Try the parser example](docs/CODEX-DEMO.md) · [Report your experience](https://github.com/icporcincula/patchsmith/issues/4)
+[Experimental release](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.3) · [Install](#install) · [Try the parser example](docs/CODEX-DEMO.md) · [Report your experience](https://github.com/icporcincula/patchsmith/issues/4)
 
 [![19-second Codex replay. Qwen4 on Basalt fixes a parser that dropped zero, then revises the diff without touching the original checkout.](docs/codex-replay.gif)](docs/CODEX-DEMO.md)
 
@@ -22,12 +22,12 @@ For conditional routing and shadow logging, see [the router contract](docs/ROUTE
 
 ### Codex desktop beta
 
-**Desktop test target: `v0.4.0-alpha.2`** (commit `00e3f91`). The README inside that tag links to alpha.1 by mistake. Stay on alpha.2 for [issue #4](https://github.com/icporcincula/patchsmith/issues/4). Leave experimental verification off.
+**Desktop test target: `v0.4.0-alpha.3`**. Use it for [issue #4](https://github.com/icporcincula/patchsmith/issues/4) and leave experimental verification off. The commit is listed in the [release notes](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.3). `git rev-parse --short HEAD` should match `git rev-parse --short "v0.4.0-alpha.3^{commit}"`.
 
 With Git and Python 3.12+ available on PATH as `git` and `python`, start in a new directory for a first install.
 
 ```sh
-git clone --branch v0.4.0-alpha.2 https://github.com/icporcincula/patchsmith.git
+git clone --branch v0.4.0-alpha.3 https://github.com/icporcincula/patchsmith.git
 cd patchsmith
 git rev-parse --short HEAD
 python -m pip install -r requirements-codex.txt
@@ -43,13 +43,13 @@ For an upgrade, use the clean checkout already registered with Codex. Save local
 
 ```sh
 git fetch origin --tags
-git switch --detach v0.4.0-alpha.2
+git switch --detach v0.4.0-alpha.3
 git rev-parse --short HEAD
 python -m pip install -r requirements-codex.txt
 codex plugin add patchsmith@patchsmith-local --json
 ```
 
-Switching tags alone can leave a stale install. Both alpha.1 and alpha.2 display Codex plugin version `0.2.0`. Check that the plugin checkout SHA starts with `00e3f91`. Open `.mcp.json` under the CLI result's `installedPath` and compare it with the checkout. The alpha.2 copy lists `PS_VERIFICATION_GATE` in `env_vars`. Its presence does not enable verification.
+Switching tags alone can leave a stale install. After reinstalling, Codex should show plugin version `0.4.0-alpha.3`. Alpha.1 and alpha.2 both show `0.2.0`. Open `.mcp.json` under the CLI result's `installedPath` and compare it with the checkout. The alpha.3 copy lists `PS_STRICT_FILES` and `PS_ISSUE_SIGNATURE` in `env_vars`. Their presence does not enable anything.
 
 If they differ, use `codex plugin list --marketplace patchsmith-local --json` to check the local source path. Reinstall from the registered source before testing. After setting the environment below, restart Codex and open a fresh chat in the disposable project. Report the plugin checkout SHA and fresh install or reinstall, leaving local paths private.
 
@@ -94,9 +94,9 @@ Keep the `./`. Claude Code rejects a bare `.` with "Invalid marketplace source f
 |---|---|---|
 | `v0.4.0-alpha.1` | `0.2.0` | `0.3.0` |
 | `v0.4.0-alpha.2` | `0.2.0` | `0.3.0` |
-| `main`, unreleased | `0.4.0-alpha.3` | `0.4.0-alpha.3` |
+| `v0.4.0-alpha.3` | `0.4.0-alpha.3` | `0.4.0-alpha.3` |
 
-Published tags keep the numbers they shipped with. From alpha.3 both hosts show the tag's version. `main` is ahead of the released alpha and can still change under the same number, so check the commit when you report a problem.
+Published tags keep the numbers they shipped with. From alpha.3 both hosts show the tag's version. `main` can move ahead of the tag under the same number, so include the commit when you report a problem.
 
 Set `PS_ROUTER_MODE=local`, `PS_ENDPOINT`, `PS_MODEL` and `PS_TEST_COMMAND` in the environment you launch `claude` from; unset or empty values fall back to the defaults (Ollama on `127.0.0.1:11434`, `qwen3.5:9b`). Proposals are saved under `~/.patchsmith/proposals/`; Claude Code applies an approved patch itself after checking the saved hash.
 

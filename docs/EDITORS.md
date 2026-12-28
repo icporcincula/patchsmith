@@ -1,6 +1,6 @@
 # Choose an editor and inspect a proposal
 
-The source branch adds an optional Aider editor and a read-only `blame` tool. The tagged alpha predates both. Default routing still hands work to the host. With `PS_ROUTER_MODE=local`, the default editor is native Patchsmith.
+Patchsmith has an optional Aider editor and a read-only `blame` tool, both available from v0.4.0-alpha.2. Default routing still hands work to the host. With `PS_ROUTER_MODE=local`, the default editor is native Patchsmith.
 
 ## Try the Aider editor
 
