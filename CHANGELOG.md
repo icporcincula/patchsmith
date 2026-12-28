@@ -2,6 +2,8 @@
 
 ## Current
 
+2026-12-28 - Launch smoke-test fixes, unreleased. The Claude Code install command is now `claude plugin marketplace add ./`; the version table explains what each tag shows. `task_preflight` uses the gate's own settings code, so it no longer reports `ready` for settings every task refuses. A gate refusal names the failed check. A whitespace-only `PS_CASE_CONTRACT` is now refused. The approval walkthrough test no longer rewrites the Git index it compares.
+
 2026-12-27 - **Default change:** bounded recovery is now off when the verification gate is on. Set `PS_VERIFICATION_RECOVERY=1` to restore it. The gate itself is unchanged.
 
 2026-12-27 - Merged the local verification work into `main`, plus two leftovers from the E39 router branch: compaction events in run logs and an opt-in, uncalibrated router stall signal (`PS_ROUTER_STALL_SECONDS`, off by default). The router branch's held-out tasks and reference answers remain unpublished. In a [50-case repeat](https://github.com/icporcincula/porsync-research/tree/33611bf/docs/small-evals/trusted-recovery-repeat-2026-12-27), recovery added no passing returns over the gate alone, so its default was changed separately above.

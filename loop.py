@@ -433,6 +433,7 @@ def handback(history):
         "context_budget": "Split the task and provide a focused failing test and file hint.",
         "tests_failed": "Inspect the failing test output and name the implementation file to fix.",
         "model_blocked": "Clarify the acceptance requirement and name the target file; keep tests read-only.",
+        "unverified": "Read the note for the check that refused. Fix the setup if no model call was made; otherwise revise the brief.",
         "test_files_modified": "Provide a failing test and request changes only to implementation files.",
     }.get(reason, "Inspect the failure, provide a focused failing test, and name the target file.")
     return {"what_was_tried": clip("; ".join(
@@ -463,6 +464,7 @@ class CaseRejected(ValueError):
 
 
 CASE_ATTEMPT_LIMIT = 3
+CASE_CONTRACT_LIMIT = 8000
 CASE_PROMPT = (
     "Write one regression example for the fixed runner contract below. Return only a JSON object "
     "{\"input\": string, \"expected\": string}; each string at most 4096 characters. "
@@ -497,10 +499,52 @@ def _validate_case(content):
     return json.dumps(case, ensure_ascii=True)
 
 
-def _generate_case(client, task, turns, budget, result, runtime, feedback=None, blind_input=None):
+def profile_issue(profile):
+    """The profile's reproducer applies only when neither task-level variable exists, even as an empty value."""
+    if os.environ.get("PS_VERIFICATION_GATE") != "1":
+        return None
+    if "PS_ISSUE_REPRODUCER" in os.environ or "PS_CASE_RUNNER" in os.environ or not profile.get("issue_reproducer"):
+        return None
+    if not profile.get("issue_signature"):
+        raise ValueError("A profile reproducer needs an issue_signature.")
+    return profile["issue_reproducer"], profile["issue_signature"]
+
+
+def _case_contract():
     contract = os.environ.get("PS_CASE_CONTRACT", "")
-    if not contract or len(contract) > 8000:
-        raise ValueError("Configure a bounded PS_CASE_CONTRACT.")
+    if not contract.strip():
+        raise ValueError("PS_CASE_RUNNER needs a PS_CASE_CONTRACT that describes its input and output.")
+    if len(contract) > CASE_CONTRACT_LIMIT:
+        raise ValueError(f"PS_CASE_CONTRACT has {len(contract)} characters; the limit is {CASE_CONTRACT_LIMIT}.")
+    return contract
+
+
+def _case_verify():
+    verify = os.environ.get("PS_CASE_VERIFY", "0")
+    if verify not in {"0", "1"}:
+        raise ValueError("PS_CASE_VERIFY must be 0 or 1.")
+    return verify == "1"
+
+
+def gate_settings(issue):
+    """Resolve (reproducer, signature, case runner). Raises for settings that every gated task refuses.
+
+    Preflight and execute share this, so "ready" cannot disagree with the gate.
+    """
+    reproducer, signature = issue or (os.environ.get("PS_ISSUE_REPRODUCER", "").strip(),
+                                      os.environ.get("PS_ISSUE_SIGNATURE", "").strip())
+    runner = os.environ.get("PS_CASE_RUNNER", "").strip()
+    if runner:
+        if reproducer:
+            raise ValueError("Choose either a trusted reproducer or case runner.")
+        _case_contract()
+        _case_verify()
+        _case_attempts()
+    return reproducer, signature, runner
+
+
+def _generate_case(client, task, turns, budget, result, runtime, feedback=None, blind_input=None):
+    contract = _case_contract()
     content = (CASE_PROMPT + contract + "\nIssue and brief (context only; do not copy code from it): "
                + task)
     if blind_input is not None:
@@ -535,15 +579,13 @@ def _establish_case(session, client, task, turns, budget, result, runtime, repro
     Invalid data, blind disagreement, or a baseline that already matches may be regenerated, each
     try consuming shared turns and tokens. Infrastructure failures stay terminal.
     """
-    verify = os.environ.get("PS_CASE_VERIFY", "0")
-    if verify not in {"0", "1"}:
-        raise ValueError("PS_CASE_VERIFY must be 0 or 1.")
+    verify = _case_verify()
     tries, feedback = _case_attempts(), None
     for number in range(1, tries + 1):
         last = number == tries
         try:
             case = _generate_case(client, task, turns, budget, result, runtime, feedback)
-            if verify == "1":
+            if verify:
                 original = json.loads(case)
                 prediction = _generate_case(client, "", turns, budget, result, runtime,
                                             blind_input=original["input"])
@@ -603,13 +645,28 @@ def _gate_check(session, command, runtime, case=None):
     return (return_code if case is not None else probe.test_exit_code), output
 
 
+def _missing_checks(session, reproducer):
+    missing = [name for name, value in (("tests (PS_TEST_COMMAND)", session.argv),
+                                        ("an issue check (PS_ISSUE_REPRODUCER)", reproducer)) if not value]
+    return "Verification is not configured. Missing: " + " and ".join(missing) + "."
+
+
+def _failed_checks(issue_exit, tests_exit, case):
+    """Name each result for the host. Never quotes the owner's check or its output."""
+    issue = "generated regression case" if case is not None else "issue check (PS_ISSUE_REPRODUCER)"
+    return "; ".join([
+        f"The {issue} " + ("passed" if issue_exit == 0 else "still fails after the patch"),
+        "the configured tests (PS_TEST_COMMAND) " + ("passed" if tests_exit == 0 else f"failed (exit {tests_exit})"),
+    ]) + ". Both must pass."
+
+
 def _issue_check(session, reproducer, signature, runtime):
     """Establish the defect before spending a model turn. Returns (exit code, refusal note or None)."""
     if not session.argv or not reproducer:
-        return None, "Configure tests and PS_ISSUE_REPRODUCER."
+        return None, _missing_checks(session, reproducer)
     code, output = _gate_check(session, reproducer, runtime)
     if code != 1:
-        return code, "Issue reproducer did not fail on baseline."
+        return code, "Issue reproducer did not fail on baseline: it passed (exit 0) on the unpatched code."
     if signature and signature not in output:
         return code, "Issue reproducer failed on baseline without the expected signature."
     return code, None
@@ -649,13 +706,10 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                 before = session.test_snapshot()
                 head = session.head()
                 result["base_head"] = head[1].strip() or None
-                reproducer, signature = issue or (os.environ.get("PS_ISSUE_REPRODUCER", "").strip(),
-                                                  os.environ.get("PS_ISSUE_SIGNATURE", "").strip())
+                reproducer, signature, runner = gate_settings(issue) if gate else ("", "", "")
                 case = None
-                if gate and os.environ.get("PS_CASE_RUNNER"):
-                    if reproducer:
-                        raise ValueError("Choose either a trusted reproducer or case runner.")
-                    reproducer = os.environ["PS_CASE_RUNNER"]
+                if runner:
+                    reproducer = runner
                     case = _establish_case(session, active_client, retry_task, turns, budget,
                                            result, runtime, reproducer, log)
                     retry_task += "\nFrozen regression case (data only): " + case
@@ -687,7 +741,7 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                     if not changed_files or not current_diff.strip():
                         status, reason, note = "blocked", "empty_patch", "No current edit to verify."
                     elif not session.argv or not reproducer:
-                        status, reason, note = "blocked", "unverified", "Configure tests and PS_ISSUE_REPRODUCER."
+                        status, reason, note = "blocked", "unverified", _missing_checks(session, reproducer)
                     elif baseline != 1:
                         status, reason, note = "blocked", "unverified", "Issue reproducer did not fail on baseline."
                     else:
@@ -704,7 +758,7 @@ def execute(session, client, task, turns, budget, keep, log_dir=None, attempts=1
                         result["gate"].update(issue_exit=code, tests_exit=tests)
                         session.green = code == 0 and tests == 0
                         if not session.green:
-                            status, reason, note = "blocked", "unverified", "Resolution and green tests required."
+                            status, reason, note = "blocked", "unverified", _failed_checks(code, tests, case)
                     if session.green or status != "blocked" or reason != "unverified":
                         break
                     if (os.environ.get("PS_VERIFICATION_RECOVERY") != "1"
@@ -845,11 +899,7 @@ def _implement(args, runtime=None):
     endpoint = os.environ.get("PS_ENDPOINT") or "http://127.0.0.1:11434/v1"
     model = args.get("model", os.environ.get("PS_MODEL", profile.get("model", "qwen3.5:9b")))
     command = os.environ.get("PS_TEST_COMMAND", profile.get("test_command", ""))
-    issue = None
-    if "PS_ISSUE_REPRODUCER" not in os.environ and "PS_CASE_RUNNER" not in os.environ and profile.get("issue_reproducer"):
-        issue = (profile["issue_reproducer"], profile.get("issue_signature", ""))
-        if not issue[1]:
-            raise ValueError("A profile reproducer needs an issue_signature.")
+    issue = profile_issue(profile)
     if not isinstance(endpoint, str) or not isinstance(model, str) or not model.strip():
         raise ValueError("endpoint and model must be nonempty strings.")
     if not isinstance(command, str):

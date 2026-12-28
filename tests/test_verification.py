@@ -249,3 +249,38 @@ def test_recovery_is_forwarded_by_claude_manifest():
 
     manifest = json.loads((Path(__file__).resolve().parents[1] / ".claude-plugin/plugin.json").read_text())
     assert manifest["mcpServers"]["patchsmith"]["env"]["PS_VERIFICATION_RECOVERY"] == "${PS_VERIFICATION_RECOVERY:-}"
+
+
+@pytest.mark.parametrize("value,suite,expected", [
+    (3, "pass", ["issue check (PS_ISSUE_REPRODUCER) still fails", "tests (PS_TEST_COMMAND) passed"]),
+    (2, "raise SystemExit(1)", ["issue check (PS_ISSUE_REPRODUCER) passed", "tests (PS_TEST_COMMAND) failed (exit 1)"]),
+    (3, "raise SystemExit(1)", ["issue check (PS_ISSUE_REPRODUCER) still fails", "tests (PS_TEST_COMMAND) failed (exit 1)"]),
+], ids=["issue", "tests", "both"])
+def test_refusal_names_the_failed_check_without_quoting_it(repo, tmp_path, monkeypatch, value, suite, expected):
+    monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
+    monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command(
+        "-B", "-c", "import app; assert app.value == 2, 'canary-7731'"))
+
+    def finish(session, *args):
+        session.write_file("app.py", f"value = {value}\n")
+        return "done", None, "Edited"
+
+    monkeypatch.setattr(loop, "run_loop", finish)
+    result = loop.execute(Session(repo, test_command("-B", "-c", suite)), Client(), "Fix", 2, 1000, False,
+                          log_dir=tmp_path)
+    assert (result["status"], result["reason"]) == ("blocked", "unverified")
+    assert all(text in result["note"] for text in expected), result["note"]
+    assert "canary-7731" not in result["note"] and "canary-7731" not in str(result["handback"])
+    assert "check that refused" in result["handback"]["suggested_next"]
+
+
+@pytest.mark.parametrize("tests,reproducer,missing,present", [
+    ("", True, "PS_TEST_COMMAND", "PS_ISSUE_REPRODUCER"), ("-V", False, "PS_ISSUE_REPRODUCER", "PS_TEST_COMMAND"),
+])
+def test_refusal_names_the_missing_setting(repo, tmp_path, monkeypatch, tests, reproducer, missing, present):
+    monkeypatch.setenv("PS_VERIFICATION_GATE", "1")
+    monkeypatch.delenv("PS_CASE_RUNNER", raising=False)
+    monkeypatch.setenv("PS_ISSUE_REPRODUCER", test_command("-V") if reproducer else "")
+    result = loop.execute(Session(repo, test_command(tests) if tests else ""), Client(), "Fix", 2, 1000, False,
+                          log_dir=tmp_path)
+    assert missing in result["note"] and present not in result["note"] and result["turns"] == 0
