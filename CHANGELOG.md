@@ -2,6 +2,8 @@
 
 ## Current
 
+2026-12-28 - Proposal-only guidance. In a local Codex Desktop run, the app predicted "Apply the revised patch" as the next message even though the prompts said to leave the checkout unchanged. That text comes from Desktop's **Show predictions** setting, not from Patchsmith, and nothing was applied. The MCP server instructions and the delegate skill now tell the host to stop after a proposal-only request or a decline. Applying a reviewed patch on request works as before. The [walkthrough](docs/CODEX-DEMO.md) covers folder trust, declining by message, predictions and Start menu launches. Not in the alpha.3 tag. The effect on predictions is untested, and an independent Desktop run is still needed.
+
 2026-12-28 - The parser walkthrough now records `git status --short` and raw file hashes before the run and compares them after both proposals are declined. This accounts for files that were already there and catches line-ending changes that Git can hide. Documentation only; the alpha.3 tag is unchanged. An independent Codex Desktop run is still needed.
 
 2026-12-28 - Prepared [v0.4.0-alpha.3](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.3), an experimental prerelease containing the entries below dated after alpha.2 (18 December). The README install, upgrade and version checks now target it. Native editing and host handoff stay the defaults, and the verification gate stays opt-in. The Hermes catalog pin is unchanged.
