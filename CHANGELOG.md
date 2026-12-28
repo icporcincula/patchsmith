@@ -2,7 +2,9 @@
 
 ## Current
 
-2026-12-28 - Launch smoke-test fixes, unreleased. The Claude Code install command is now `claude plugin marketplace add ./`; the version table explains what each tag shows. `task_preflight` uses the gate's own settings code, so it no longer reports `ready` for settings every task refuses. A gate refusal names the failed check. A whitespace-only `PS_CASE_CONTRACT` is now refused. The approval walkthrough test no longer rewrites the Git index it compares.
+2026-12-28 - Prepared [v0.4.0-alpha.3](https://github.com/icporcincula/patchsmith/releases/tag/v0.4.0-alpha.3), an experimental prerelease containing the entries below dated after alpha.2 (18 December). The README install, upgrade and version checks now target it. Native editing and host handoff stay the defaults, and the verification gate stays opt-in. The Hermes catalog pin is unchanged.
+
+2026-12-28 - Launch smoke-test fixes. The Claude Code install command is now `claude plugin marketplace add ./`; the version table explains what each tag shows. `task_preflight` uses the gate's own settings code, so it no longer reports `ready` for settings every task refuses. A gate refusal names the failed check. A whitespace-only `PS_CASE_CONTRACT` is now refused. The approval walkthrough test no longer rewrites the Git index it compares.
 
 2026-12-27 - **Default change:** bounded recovery is now off when the verification gate is on. Set `PS_VERIFICATION_RECOVERY=1` to restore it. The gate itself is unchanged.
 
@@ -10,7 +12,7 @@
 
 2026-12-22 - `regression_check.py` no longer lists the folders above the check file. A temporary folder deleted during that listing made valid checks fail collection.
 
-2026-12-22 - Not released. The verification gate now checks the reproducer before any model turn and can require a failure signature. Added `regression_check.py`, per-project reproducers, startup `settings.json` defaults and forwarding for `PS_STRICT_FILES` and `PS_ISSUE_SIGNATURE`. Behavior with the gate off is unchanged.
+2026-12-22 - The verification gate now checks the reproducer before any model turn and can require a failure signature. Added `regression_check.py`, per-project reproducers, startup `settings.json` defaults and forwarding for `PS_STRICT_FILES` and `PS_ISSUE_SIGNATURE`. Behavior with the gate off is unchanged.
 
 2026-12-22 - A failed `edit_file` match now says whether an earlier edit already replaced the text and shows the current lines.
 
